@@ -449,35 +449,35 @@ def matrices(course_id: int, request: Request):
 
 @app.get("/api/analyses")
 def analyses(request: Request):
+    # Uma consulta só: antes eram 3 consultas (e 3 conexões) por análise, o que
+    # deixava o painel vazio por muito tempo com o banco remoto.
     with obter_conexao() as connection, connection.cursor() as cursor:
-        cursor.execute("""SELECT a.id, al.nome, al.ra, a.semestre_ano, a.situacao_origem, a.procedencia,
-                                 a.data_criacao, a.curso_id, a.matriz_id, a.aluno_id, a.curso_origem
-                            FROM analise a JOIN aluno al ON al.id = a.aluno_id
-                           WHERE a.unidade_id = %s ORDER BY a.data_criacao DESC, a.id DESC""", (request.state.coordinator["unit_id"],))
+        cursor.execute("""SELECT a.id, al.nome, a.data_criacao, a.curso_origem, c.nome,
+                                 count(s.id) AS total,
+                                 count(s.id) FILTER (WHERE s.decision = 'pending') AS pendentes,
+                                 count(s.id) FILTER (WHERE s.decision IN ('approved', 'rejected')) AS decididas
+                            FROM analise a
+                            JOIN aluno al ON al.id = a.aluno_id
+                            LEFT JOIN curso c ON c.id = a.curso_id
+                            LEFT JOIN equivalencia_sugestao s ON s.analysis_id = a.id
+                           WHERE a.unidade_id = %s
+                           GROUP BY a.id, al.nome, a.data_criacao, a.curso_origem, c.nome
+                           ORDER BY a.data_criacao DESC, a.id DESC""", (request.state.coordinator["unit_id"],))
         records = cursor.fetchall()
     result = []
-    for row in records:
-        analysis_id = row[0]
-        extraction, _ = obter_extracao_historico(analysis_id)
-        suggestions = _suggestions(analysis_id)
-        status = "review" if any(s["decision"] == "pending" for s in suggestions) else (
-            "complete" if suggestions and all(s["decision"] in ("approved", "rejected") for s in suggestions)
-            else "progress"
-        )
+    for analysis_id, student, created, origin, destination, total, pending, decided in records:
+        status = "review" if pending else ("complete" if total and decided == total else "progress")
         stage = "Aguardando revisão" if status == "review" else (
             "Concluída" if status == "complete" else "Em andamento"
         )
-        with obter_conexao() as connection, connection.cursor() as cursor:
-            cursor.execute("SELECT nome FROM curso WHERE id = %s", (row[7],))
-            destination = cursor.fetchone()
         result.append({
             "id": analysis_id,
-            "student_name": row[1],
-            "origin_course": row[10],
-            "target_course": destination[0] if destination else None,
+            "student_name": student,
+            "origin_course": origin,
+            "target_course": destination,
             "status": status,
             "stage": stage,
-            "updated_at": row[6].strftime("%d/%m/%Y") if row[6] else None,
+            "updated_at": created.strftime("%d/%m/%Y") if created else None,
         })
     return result
 
