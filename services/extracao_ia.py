@@ -105,6 +105,10 @@ def _chamar_gemini(texto):
             "responseMimeType": "application/json",
             "responseSchema": esquema,
             "temperature": 0,
+            # Transcrever uma tabela não exige raciocínio; sem isso o modelo gasta o
+            # limite de saída pensando e devolve um JSON cortado.
+            "thinkingConfig": {"thinkingBudget": 0},
+            "maxOutputTokens": 32768,
         },
     }
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent?key={chave}"
@@ -122,11 +126,17 @@ def _chamar_gemini(texto):
         raise RuntimeError(f"Gemini retornou HTTP {erro.code}") from None
     except (urllib.error.URLError, TimeoutError) as erro:
         raise RuntimeError("Gemini não respondeu a tempo") from erro
-    partes = resultado.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+    candidato = (resultado.get("candidates") or [{}])[0]
+    motivo_fim = candidato.get("finishReason")
+    partes = candidato.get("content", {}).get("parts", [])
     texto_resposta = next((p.get("text") for p in partes if p.get("text")), None)
     if not texto_resposta:
-        raise RuntimeError("Gemini não retornou disciplinas")
-    return json.loads(texto_resposta).get("disciplinas", [])
+        bloqueio = resultado.get("promptFeedback", {}).get("blockReason")
+        raise RuntimeError(f"Gemini não retornou disciplinas (fim: {motivo_fim or bloqueio or 'desconhecido'})")
+    try:
+        return json.loads(texto_resposta).get("disciplinas", [])
+    except json.JSONDecodeError:
+        raise RuntimeError(f"Gemini devolveu JSON incompleto (fim: {motivo_fim})") from None
 
 
 def _limpar(valor, limite):

@@ -1,6 +1,7 @@
 """Extração conservadora de linhas de disciplinas em históricos PDF e DOCX."""
 
 from io import BytesIO
+import logging
 import re
 import unicodedata
 from pathlib import PurePath
@@ -9,6 +10,8 @@ from docx import Document
 from pypdf import PdfReader
 
 from services.extracao_ia import extrair_com_ia, ia_disponivel
+
+_log = logging.getLogger("uvicorn.error")
 
 
 CAMPOS = ("codigo", "nome", "nota", "carga_horaria", "periodo", "situacao")
@@ -393,10 +396,12 @@ def extrair_disciplinas(nome_arquivo, conteudo, nome_aluno=None, ra=None, usar_i
                 "Formato de histórico não reconhecido pelas regras; as disciplinas foram lidas por IA "
                 "a partir do texto anonimizado. Confira os dados antes de confirmar."
             )
-        except Exception:
+        except Exception as erro:
+            motivo = str(erro) if isinstance(erro, RuntimeError) else type(erro).__name__
+            _log.warning("Leitura do histórico por IA falhou: %s", motivo)
             resultados = []
             aviso_ia = (
-                "A leitura por IA não respondeu; foi usada a leitura automática simples, que pode "
+                f"A leitura por IA não respondeu ({motivo}); foi usada a leitura automática simples, que pode "
                 "trazer linhas que não são disciplinas. Revise com atenção ou tente extrair de novo."
             )
     if not resultados and not leu_com_ia:
