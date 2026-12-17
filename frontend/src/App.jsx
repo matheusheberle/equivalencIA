@@ -393,12 +393,14 @@ function AnalysisPanel({ analysis, busy, onExtract, onAnalyze, onReview }) {
       <ExtractedTable rows={edited} confirmed={analysis.extraction.confirmed} dirty={dirty} busy={busy} onChange={updateEditedRow} onConfirm={() => onReview(edited)} />
       <WorkloadComparisonPanel analysis={analysis} />
       {analysis.ai_result?.status === "error" && <div className="ai-error-note" role="status"><strong>Última tentativa não concluída</strong><span>{analysis.ai_result.message}</span></div>}
-      <div className="ai-next"><div><Sparkles size={17} /><span><strong>Sugestões de equivalência por IA</strong><small>O agente poderá comparar ementas, conteúdos e carga horária.</small></span></div><button className="button button-primary" onClick={onAnalyze} disabled={!analysis.extraction.confirmed || dirty || busy} title={dirty ? "Salve e confirme suas alterações antes da análise" : !analysis.extraction.confirmed ? "Confirme os dados extraídos para continuar" : ""}>{analysis.ai_result?.status === "error" ? "Tentar novamente" : "Solicitar análise"} <ArrowRight size={15} /></button></div>
+      <div className="ai-next"><div><Sparkles size={17} /><span><strong>Sugestões de equivalência por IA</strong><small>O agente poderá comparar ementas, conteúdos e carga horária.</small></span></div><button className="button button-primary" onClick={onAnalyze} disabled={!analysis.extraction.confirmed || dirty || busy} title={dirty ? "Salve e confirme suas alterações antes da análise" : !analysis.extraction.confirmed ? "Confirme os dados extraídos para continuar" : ""}>{busy ? <><LoaderCircle className="spin" size={15} /> Analisando…</> : <>{analysis.ai_result?.status === "error" ? "Tentar novamente" : "Solicitar análise"} <ArrowRight size={15} /></>}</button></div>
     </>}
     </div>;
 }
 function ExtractedTable({ rows, confirmed, dirty, busy, onChange, onConfirm }) {
   const [onlyAttention, setOnlyAttention] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const confirm = async () => { setSaving(true); try { await onConfirm(); } finally { setSaving(false); } };
   const hasCode = rows.some((r) => (r.code || "").trim());
   const eligible = rows.filter((r) => r.academic_result === "Elegível").length;
   const excluded = rows.filter((r) => r.academic_result === "Excluída").length;
@@ -438,7 +440,7 @@ function ExtractedTable({ rows, confirmed, dirty, busy, onChange, onConfirm }) {
     {!hasCode && <p className="extract-note">A coluna Código está oculta porque o histórico não traz códigos de disciplina.</p>}
     <div className="extract-actions">
       <span>{dirty ? "Você alterou dados: confirme para revalidar a situação de cada disciplina." : confirmed ? "Dados confirmados. Você ainda pode corrigir e confirmar de novo." : "Confira as disciplinas e confirme para liberar a análise por IA."}</span>
-      <button className="button button-primary" onClick={onConfirm} disabled={!rows.length || busy}>{busy ? <LoaderCircle className="spin" size={15} /> : <Check size={15} />} {confirmed && !dirty ? "Confirmar novamente" : `Confirmar ${rows.length} disciplinas`}</button>
+      <button className="button button-primary" onClick={confirm} disabled={!rows.length || busy || saving}>{saving ? <LoaderCircle className="spin" size={15} /> : <Check size={15} />} {confirmed && !dirty ? "Confirmar novamente" : `Confirmar ${rows.length} disciplinas`}</button>
     </div>
   </>;
 }
