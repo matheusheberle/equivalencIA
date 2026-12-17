@@ -128,3 +128,7 @@ export async function compareWorkload(id, data) {
     body: JSON.stringify(data),
   })).json();
 }
+
+export async function getOriginSuggestions() {
+  return (await request("/origin-suggestions")).json();
+}

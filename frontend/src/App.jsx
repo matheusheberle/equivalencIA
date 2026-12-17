@@ -9,7 +9,7 @@ import {
   createAnalysis, decideSuggestion, downloadReport, extractHistory,
   createStudent, getAnalysis, getAnalyses, getCourses, getMatrices, requestAiAnalysis,
   searchStudents, updateStudent, addManualSuggestion, getCandidates,
-  saveHistoryReview, getSession, getUnits, login, logout,
+  saveHistoryReview, getSession, getUnits, login, logout, getOriginSuggestions,
   getWorkloadOptions, compareWorkload,
 } from "./api";
 
@@ -76,6 +76,7 @@ function App() {
   const [matrices, setMatrices] = useState([]);
   const [busy, setBusy] = useState(false);
   const [aiRunning, setAiRunning] = useState(false);
+  const [originOptions, setOriginOptions] = useState({ institutions: [], courses: [] });
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [search, setSearch] = useState("");
@@ -108,6 +109,7 @@ function App() {
   useEffect(() => { getSession().then(setUser).catch(() => {}).finally(() => setAuthChecked(true)); }, []);
   useEffect(() => { if (user) { refresh(); getCourses().then(setCourses).catch(() => {}); searchStudents("").then(setStudents).catch(() => {}); } }, [user]);
   useEffect(() => { if (user) searchStudents(studentSearch).then(setStudents).catch(() => {}); }, [studentSearch, user]);
+  useEffect(() => { if (user && step === 1) getOriginSuggestions().then(setOriginOptions).catch(() => {}); }, [user, step]);
   useEffect(() => {
     if (user && form.target_course_id) getMatrices(form.target_course_id).then(setMatrices).catch((e) => setError(e.message));
     else setMatrices([]);
@@ -302,7 +304,7 @@ function App() {
                   </>}
                   <div className="inline-note student-note"><UserRound size={16} /><span>O cadastro do aluno é independente. Um mesmo aluno pode ter várias análises; seus dados não serão duplicados.</span></div>
                 </div>}
-                {step === 1 && <div className="field-grid"><label className="field">Instituição de origem<input value={form.origin_institution} onChange={(e) => change("origin_institution", e.target.value)} placeholder="Nome da instituição" /></label><label className="field">Curso de origem<input value={form.origin_course} onChange={(e) => change("origin_course", e.target.value)} placeholder="Ex.: Administração" /></label><label className="field">Situação do curso<select value={form.origin_status} onChange={(e) => change("origin_status", e.target.value)}><option value="">Selecione</option><option>Concluído</option><option>Incompleto</option><option>Trancado</option></select></label></div>}
+                {step === 1 && <div className="field-grid"><label className="field">Instituição de origem<input value={form.origin_institution} onChange={(e) => change("origin_institution", e.target.value)} placeholder="Nome da instituição" list="origin-institutions" autoComplete="off" /><datalist id="origin-institutions">{originOptions.institutions.map((v) => <option key={v} value={v} />)}</datalist></label><label className="field">Curso de origem<input value={form.origin_course} onChange={(e) => change("origin_course", e.target.value)} placeholder="Ex.: Administração" list="origin-courses" autoComplete="off" /><datalist id="origin-courses">{originOptions.courses.map((v) => <option key={v} value={v} />)}</datalist></label><label className="field">Situação do curso<select value={form.origin_status} onChange={(e) => change("origin_status", e.target.value)}><option value="">Selecione</option><option>Concluído</option><option>Incompleto</option><option>Trancado</option></select></label></div>}
                 {step === 2 && <div className="field-grid"><label className="field">Curso de referência<select value={form.target_course_id} onChange={(e) => { change("target_course_id", e.target.value); change("target_matrix_id", ""); }}><option value="">Selecione o curso</option>{courses.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.code}</option>)}</select></label><label className="field">Matriz curricular<select value={form.target_matrix_id} onChange={(e) => change("target_matrix_id", e.target.value)} disabled={!matrices.length}><option value="">Selecione a matriz</option>{matrices.map((m) => <option key={m.id} value={m.id}>{m.code}</option>)}</select></label><label className="field">Período de ingresso<input value={form.term} onChange={(e) => change("term", e.target.value)} placeholder="Ex.: 1/2027" /></label><div className="inline-note full"><GraduationCap size={17} /><span>O curso escolhido identifica a unidade acadêmica; a IA pesquisará as disciplinas de todos os cursos e matrizes dessa unidade. O coordenador decide o que se aplica à transferência.</span></div></div>}
                   {step === 3 && <div className="upload-stack"><FileDrop title="Histórico acadêmico" hint="Obrigatório · PDF ou DOCX · até 20 MB" file={form.history} onFile={(file) => change("history", file)} onRemove={() => change("history", null)} /><FileDrop title="Ementas ou planos de ensino da origem" hint="Envie os arquivos com nome da disciplina, ementa/conteúdo e carga horária para uma comparação mais confiável · PDF ou DOCX" multiple files={form.plans} onFiles={(files) => change("plans", files)} onRemove={(index) => change("plans", form.plans.filter((_, i) => i !== index))} /></div>}
                 {step === 4 && <AnalysisPanel analysis={analysis} busy={busy} onExtract={runExtraction} onAnalyze={runAi} onReview={async (rows) => { try { const value = await saveHistoryReview(activeId, rows, true); setAnalysis(value); setNotice("Dados do histórico confirmados pelo coordenador."); } catch (e) { setError(e.message); } }} />}

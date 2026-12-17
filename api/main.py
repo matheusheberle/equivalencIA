@@ -429,6 +429,76 @@ def update_student(student_id: int, payload: StudentInput, request: Request):
     return {"id": row[0], "name": row[1], "ra": row[2]}
 
 
+# Listas iniciais para o autocompletar; as análises já feitas entram na frente.
+ORIGIN_INSTITUTIONS = [
+    "UNIOESTE - Universidade Estadual do Oeste do Paraná",
+    "UTFPR - Universidade Tecnológica Federal do Paraná",
+    "UFPR - Universidade Federal do Paraná",
+    "UEM - Universidade Estadual de Maringá",
+    "UEL - Universidade Estadual de Londrina",
+    "PUCPR - Pontifícia Universidade Católica do Paraná",
+    "Centro Universitário FAG",
+    "UNIVEL - Centro Universitário",
+    "UNIPAR - Universidade Paranaense",
+    "UNICESUMAR",
+    "UNINTER",
+    "UNOPAR",
+    "IFPR - Instituto Federal do Paraná",
+    "UNIOESTE - Campus Foz do Iguaçu",
+]
+ORIGIN_COURSES = [
+    "Análise e Desenvolvimento de Sistemas",
+    "Ciência da Computação",
+    "Sistemas de Informação",
+    "Engenharia de Software",
+    "Engenharia da Computação",
+    "Gestão da Tecnologia da Informação",
+    "Redes de Computadores",
+    "Segurança da Informação",
+    "Banco de Dados",
+    "Jogos Digitais",
+    "Ciência de Dados",
+    "Inteligência Artificial",
+    "Sistemas para Internet",
+    "Defesa Cibernética",
+    "Engenharia Elétrica",
+    "Administração",
+]
+
+
+def _merge_suggestions(used, defaults):
+    seen, result = set(), []
+    for value in [*used, *defaults]:
+        key = " ".join((value or "").split()).casefold()
+        if key and key not in seen:
+            seen.add(key)
+            result.append(" ".join(value.split()))
+    return result
+
+
+@app.get("/api/origin-suggestions")
+def origin_suggestions(request: Request):
+    """Sugestões para os campos de origem: o que a unidade já usou, mais usado primeiro."""
+    unit = request.state.coordinator["unit_id"]
+    with obter_conexao() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """SELECT procedencia FROM analise WHERE unidade_id = %s AND procedencia IS NOT NULL
+                GROUP BY procedencia ORDER BY count(*) DESC, procedencia LIMIT 50""",
+            (unit,),
+        )
+        institutions = [row[0] for row in cursor.fetchall()]
+        cursor.execute(
+            """SELECT curso_origem FROM analise WHERE unidade_id = %s AND curso_origem IS NOT NULL
+                GROUP BY curso_origem ORDER BY count(*) DESC, curso_origem LIMIT 50""",
+            (unit,),
+        )
+        courses = [row[0] for row in cursor.fetchall()]
+    return {
+        "institutions": _merge_suggestions(institutions, ORIGIN_INSTITUTIONS),
+        "courses": _merge_suggestions(courses, ORIGIN_COURSES),
+    }
+
+
 @app.get("/api/courses")
 def courses(request: Request):
     with obter_conexao() as connection, connection.cursor() as cursor:
