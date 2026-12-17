@@ -543,14 +543,65 @@ function ReviewPanel({ analysis, busy, aiRunning, onRetryAi, onDecision, onManua
       <Sparkles size={22} /><strong>{emptyState[0]}</strong><span>{emptyState[1]}</span>
       {(result?.status === "unavailable" || result?.status === "error") && <button className="button button-secondary" onClick={onRetryAi} disabled={busy}>{busy ? <LoaderCircle className="spin" size={15} /> : null} Tentar novamente</button>}
     </div>}
-    {suggestions.map((s) => <article className="suggestion-card" key={s.id}>
-      <div className="suggestion-top"><div><span className="suggestion-label">{s.provider === "manual" ? "CORRESPONDÊNCIA MANUAL" : "SUGESTÃO DE EQUIVALÊNCIA"}</span><h3>{s.origin_name} <ArrowRight size={15} /> {s.target_name}</h3><small>{s.target_course} · Matriz {s.target_matrix}</small></div>{s.confidence != null && <span className="confidence">{Math.round(s.confidence * 100)}% confiança</span>}</div>
-      <p>{s.rationale}</p>
-      <div className="evidence-box"><strong><ShieldCheck size={14} /> Evidências consideradas</strong><span>{s.evidence_summary || (typeof s.evidence === "string" ? s.evidence : JSON.stringify(s.evidence || {})) || "Critérios registrados pelo coordenador"}</span></div>
-      <div className="suggestion-actions"><span className="tag tag-neutral">{s.decision === "pending" ? "Pendente de revisão" : s.decision === "approved" ? "Aprovada" : "Rejeitada"}</span><div><button className="button button-quiet" onClick={() => onDecision(s.id, "rejected")}>Recusar</button><button className="button button-primary" onClick={() => onDecision(s.id, "approved")}><Check size={15} /> Aprovar</button></div></div>
-    </article>)}
+    {suggestions.length > 0 && <ReviewSummary suggestions={suggestions} busy={busy} onDecision={onDecision} />}
+    {suggestions.map((s) => <SuggestionCard key={s.id} s={s} showTarget={new Set(suggestions.map((x) => x.target_course + x.target_matrix)).size > 1} onDecision={onDecision} />)}
     <ManualSuggestionForm analysisId={analysis?.id} onSubmit={onManual} />
   </div>;
+}
+
+const EVIDENCE_FIELDS = [["overlap", "Pontos em comum"], ["source_topics", "Conteúdo de origem"], ["target_topics", "Conteúdo de destino"], ["workload", "Carga horária"], ["limitations", "Limitações dos dados"]];
+
+function ReviewSummary({ suggestions, busy, onDecision }) {
+  const count = (d) => suggestions.filter((s) => s.decision === d).length;
+  const pending = suggestions.filter((s) => s.decision === "pending");
+  const [working, setWorking] = useState(false);
+  const first = suggestions[0];
+  const approveAll = async () => {
+    if (!window.confirm(`Aprovar as ${pending.length} sugestões pendentes?`)) return;
+    setWorking(true);
+    try { for (const s of pending) await onDecision(s.id, "approved"); } finally { setWorking(false); }
+  };
+  return <div className="review-summary">
+    <div className="review-counts">
+      <div><strong>{suggestions.length}</strong><span>sugestões</span></div>
+      <div className="count-pending"><strong>{pending.length}</strong><span>pendentes</span></div>
+      <div className="count-approved"><strong>{count("approved")}</strong><span>aprovadas</span></div>
+      <div className="count-rejected"><strong>{count("rejected")}</strong><span>recusadas</span></div>
+    </div>
+    <div className="review-summary-side">
+      <small>Destino: {first.target_course} · Matriz {first.target_matrix}</small>
+      {pending.length > 1 && <button className="button button-secondary" onClick={approveAll} disabled={busy || working}>{working ? <LoaderCircle className="spin" size={15} /> : <CheckCircle2 size={15} />} Aprovar todas as pendentes</button>}
+    </div>
+  </div>;
+}
+
+function SuggestionCard({ s, showTarget, onDecision }) {
+  const ev = s.evidence && typeof s.evidence === "object" ? s.evidence : {};
+  const items = EVIDENCE_FIELDS.map(([k, label]) => [label, String(ev[k] || "").trim()]).filter(([, v]) => v);
+  const fallback = typeof s.evidence === "string" ? s.evidence : "";
+  const conf = s.confidence != null ? Math.round(s.confidence * 100) : null;
+  return <article className={"suggestion-card decision-" + s.decision}>
+    <div className="suggestion-top">
+      <div>
+        <span className="suggestion-label">{s.provider === "manual" ? "CORRESPONDÊNCIA MANUAL" : "SUGESTÃO DA IA"}</span>
+        <h3><span className="pair-origin">{s.origin_name}</span> <ArrowRight size={15} /> <span className="pair-target">{s.target_name}</span></h3>
+        {showTarget && <small>{s.target_course} · Matriz {s.target_matrix}</small>}
+      </div>
+      {conf != null && <span className={"confidence " + (conf >= 85 ? "conf-high" : conf >= 70 ? "conf-mid" : "conf-low")}>{conf}% confiança</span>}
+    </div>
+    <p>{s.rationale}</p>
+    {(items.length > 0 || fallback) && <details className="evidence-details">
+      <summary><ShieldCheck size={14} /> Ver evidências</summary>
+      {items.length ? <dl>{items.map(([label, v]) => <div key={label}><dt>{label}</dt><dd>{v}</dd></div>)}</dl> : <p>{fallback}</p>}
+    </details>}
+    <div className="suggestion-actions">
+      <span className={"tag decision-tag-" + s.decision}>{s.decision === "pending" ? "Pendente de revisão" : s.decision === "approved" ? "Aprovada" : "Recusada"}</span>
+      <div>
+        <button className={"button " + (s.decision === "rejected" ? "button-danger" : "button-quiet")} onClick={() => onDecision(s.id, "rejected")} disabled={s.decision === "rejected"}><X size={15} /> {s.decision === "rejected" ? "Recusada" : "Recusar"}</button>
+        <button className={"button " + (s.decision === "approved" ? "button-success" : "button-primary")} onClick={() => onDecision(s.id, "approved")} disabled={s.decision === "approved"}><Check size={15} /> {s.decision === "approved" ? "Aprovada" : "Aprovar"}</button>
+      </div>
+    </div>
+  </article>;
 }
 
 function ManualSuggestionForm({ analysisId, onSubmit }) {
