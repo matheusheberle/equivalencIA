@@ -7,9 +7,9 @@ structured suggestions. The coordinator remains the only decision-maker.
 import os
 import importlib
 import json
-import urllib.error
-import urllib.request
 from typing import Protocol
+
+from services.extracao_ia import _enviar_com_tentativas
 
 
 class EquivalenceAgent(Protocol):
@@ -49,31 +49,29 @@ class GeminiAgent:
         self.model_name = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
 
     def analyze(self, context: dict) -> dict | list[dict]:
-        candidates = []
+        # Cada disciplina vai uma única vez; os pares só referenciam os ids.
+        # Repetir as ementas em todos os pares multiplicava o tamanho da requisição.
+        sources, targets, pairs = {}, {}, []
         for item in context["candidates"]:
-            candidates.append({
-                "source": {
-                    "id": item["source"]["id"],
-                    "name": item["source"]["name"],
-                    "hours": item["source"]["hours"],
-                    "syllabus_from_document": item["source"].get("syllabus", ""),
-                },
-                "target": {
-                    "id": item["target"]["id"],
-                    "name": item["target"]["name"],
-                    "hours": item["target"]["hours"],
-                    "course": item["target"]["course"],
-                    "course_code": item["target"]["course_code"],
-                    "matrix": item["target"]["matrix"],
-                    "syllabus": item["target"].get("syllabus"),
-                    "content": item["target"].get("content"),
-                    "objectives": item["target"].get("objectives"),
-                },
+            src, dst = item["source"], item["target"]
+            sources.setdefault(src["id"], {"id": src["id"], "name": src["name"], "hours": src["hours"]})
+            targets.setdefault(dst["id"], {
+                "id": dst["id"],
+                "name": dst["name"],
+                "hours": dst["hours"],
+                "course": dst["course"],
+                "matrix": dst["matrix"],
+                "syllabus": dst.get("syllabus"),
+                "content": dst.get("content"),
+                "objectives": dst.get("objectives"),
             })
+            pairs.append([src["id"], dst["id"]])
         payload = {
             "origin_course": context["origin"].get("course"),
             "uploaded_source_course_plans": context["source_plans"],
-            "eligible_source_to_target_pairs": candidates,
+            "source_disciplines": list(sources.values()),
+            "target_disciplines": list(targets.values()),
+            "eligible_pairs_source_id_target_id": pairs,
         }
         suggestion_schema = {
             "type": "OBJECT",
@@ -114,6 +112,9 @@ class GeminiAgent:
         body = {
             "systemInstruction": {"parts": [{"text": (
                 "Você apoia uma análise acadêmica de equivalência para transferência. "
+                "As disciplinas de origem e de destino vêm listadas uma vez; só sugira pares que estejam em "
+                "eligible_pairs_source_id_target_id (a carga horária já foi conferida). A ementa da origem está "
+                "nos planos enviados, identificada pelo nome da disciplina. "
                 "Compare ementa, tópicos/conteúdo, objetivos e carga horária. Sugira somente "
                 "pares com sobreposição substantiva; nome parecido sozinho não basta. A carga "
                 "de origem precisa ser igual ou maior. Se o material da origem não trouxer ementa "
@@ -134,19 +135,9 @@ class GeminiAgent:
                 "temperature": 0.1,
             },
         }
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model_name}:generateContent?key={self.api_key}"
-        request = urllib.request.Request(
-            url,
-            data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=240) as response:
-                result = json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as error:
-            # Avoid echoing the request URL because it contains the API key.
-            raise RuntimeError(f"Gemini retornou HTTP {error.code}; confira chave e cota gratuita.") from None
+        # Mesmas novas tentativas da leitura do histórico (HTTP 429/5xx e modelo de reserva);
+        # aqui o modelo pode raciocinar normalmente, então não enviamos thinkingConfig.
+        result = _enviar_com_tentativas(self.api_key, self.model_name, body, niveis=(None,))
         parts = result.get("candidates", [{}])[0].get("content", {}).get("parts", [])
         text = next((part.get("text") for part in parts if part.get("text")), None)
         if not text:

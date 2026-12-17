@@ -80,13 +80,13 @@ class _ErroTransitorio(RuntimeError):
     pass
 
 
-def _post(chave, modelo, corpo):
+def _post(chave, modelo, corpo, niveis=("minimal", "low", None)):
     """Uma chamada a um modelo, com recuo no nível de raciocínio se ele for recusado."""
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent?key={chave}"
     # Copiar uma tabela não exige raciocínio. Os modelos Gemini 3 pensam bastante por
     # padrão e passam de 2 minutos; pedimos o nível mínimo e, se o modelo não aceitar
     # o parâmetro (HTTP 400), tentamos um nível acima e depois sem ele.
-    for nivel in ("minimal", "low", None):
+    for nivel in niveis:
         config = dict(corpo["generationConfig"])
         if nivel:
             config["thinkingConfig"] = {"thinkingLevel": nivel}
@@ -111,7 +111,7 @@ def _post(chave, modelo, corpo):
     raise RuntimeError("Gemini recusou a requisição (HTTP 400)")
 
 
-def _enviar_com_tentativas(chave, modelo, corpo):
+def _enviar_com_tentativas(chave, modelo, corpo, niveis=("minimal", "low", None)):
     """Repete quando o Google está sobrecarregado (429/5xx) e recorre a um modelo de reserva."""
     reserva = os.getenv("GEMINI_FALLBACK_MODEL", MODELO_RESERVA).strip()
     planos = [(modelo, PAUSAS)]
@@ -123,7 +123,7 @@ def _enviar_com_tentativas(chave, modelo, corpo):
             if pausa:
                 time.sleep(pausa)
             try:
-                return _post(chave, nome, corpo)
+                return _post(chave, nome, corpo, niveis)
             except _ErroTransitorio as erro:
                 ultimo = erro
                 _log.warning("Gemini %s indisponível (%s); tentando de novo", nome, erro)

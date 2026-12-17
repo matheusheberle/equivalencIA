@@ -640,6 +640,51 @@ def _normalize_agent_result(output, context):
     return status, message, suggestions
 
 
+AI_BATCH_SIZE = int(os.getenv("AI_BATCH_SIZE", "6"))
+
+
+def _run_ai_batches(analysis_id, agent, context, provider, model):
+    """Compara em lotes de disciplinas de origem para não exceder o limite do modelo.
+
+    Lotes que falharem não impedem que os demais sejam salvos; se todos falharem,
+    o erro do último é propagado."""
+    source_ids = list(dict.fromkeys(c["source"]["id"] for c in context["candidates"]))
+    batches = [source_ids[i:i + AI_BATCH_SIZE] for i in range(0, len(source_ids), AI_BATCH_SIZE)]
+    total, statuses, failures, last_error = 0, [], 0, None
+    for batch in batches:
+        wanted = set(batch)
+        sub_context = {**context, "candidates": [c for c in context["candidates"] if c["source"]["id"] in wanted]}
+        try:
+            status, _, suggestions = _normalize_agent_result(agent.analyze(sub_context), sub_context)
+        except Exception as error:  # noqa: BLE001 - registrado e resumido abaixo
+            failures += 1
+            last_error = error
+            logger.warning("Lote da análise por IA falhou (analysis_id=%s): %s", analysis_id,
+                           str(error) if isinstance(error, (RuntimeError, ValueError)) else type(error).__name__)
+            continue
+        statuses.append(status)
+        if suggestions:
+            _save_suggestions(analysis_id, suggestions, provider, model)
+            total += len(suggestions)
+    if failures == len(batches):
+        raise last_error
+    if total:
+        status = "matched"
+        message = f"A IA encontrou {total} sugestão(ões) para revisão do coordenador."
+    elif "no_match" in statuses:
+        status = "no_match"
+        message = "A IA comparou as ementas e não encontrou correspondências com conteúdo suficiente."
+    else:
+        status = "insufficient_data"
+        message = "Faltou conteúdo nas ementas para a IA comparar com segurança."
+    if failures:
+        message += (
+            f" {failures} de {len(batches)} lote(s) não foram concluídos; "
+            "solicite a análise de novo para completar (as decisões já tomadas são mantidas)."
+        )
+    return status, message
+
+
 def _finish_ai_analysis(analysis_id, provider, model, status, message):
     ai_result = _record_ai_result(analysis_id, provider, model, status, message)
     return {"suggestions": _suggestions(analysis_id), "ai_result": ai_result}
@@ -667,7 +712,7 @@ def run_ai_analysis(analysis_id: int):
 
     provider = getattr(agent, "provider_name", provider)
     model = getattr(agent, "model_name", model)
-    context = _build_agent_context(analysis_id)
+    context = _build_agent_context(analysis_id, only_target_matrix=True)
     candidates = context["candidates"]
 
     if not candidates:
@@ -692,9 +737,7 @@ def run_ai_analysis(analysis_id: int):
         return _finish_ai_analysis(analysis_id, provider, model, "insufficient_data", message)
 
     try:
-        status, message, suggestions = _normalize_agent_result(agent.analyze(context), context)
-        if suggestions:
-            _save_suggestions(analysis_id, suggestions, provider, model)
+        status, message = _run_ai_batches(analysis_id, agent, context, provider, model)
         return _finish_ai_analysis(analysis_id, provider, model, status, message)
     except Exception as error:
         diagnostic = (
@@ -841,7 +884,9 @@ def add_manual_suggestion(analysis_id: int, payload: ManualSuggestionInput):
     return _analysis_payload(analysis_id)
 
 
-def _build_agent_context(analysis_id: int):
+def _build_agent_context(analysis_id: int, only_target_matrix: bool = False):
+    """Monta os pares aptos. Para a IA, limita à matriz de destino escolhida na análise;
+    a correspondência manual continua podendo usar todas as matrizes da unidade."""
     data = _analysis_or_404(analysis_id)
     extraction, extracted = obter_extracao_historico(analysis_id)
     eligible = [
@@ -860,8 +905,9 @@ def _build_agent_context(analysis_id: int):
                 WHERE c.unidade_id = (
                     SELECT unidade_id FROM curso WHERE id = %s
                 )
+                  AND (%s::int IS NULL OR m.id = %s::int)
                 ORDER BY c.nome, m.codigo, d.periodo, d.nome""",
-            (data[7],),
+            (data[7], data[8] if only_target_matrix else None, data[8] if only_target_matrix else None),
         )
         targets = cursor.fetchall()
         cursor.execute(
@@ -900,7 +946,11 @@ def _build_agent_context(analysis_id: int):
     return {
         "analysis_id": analysis_id,
         "origin": {"institution": data[5], "course": data[10]},
-        "destination_scope": "Todos os cursos e matrizes da unidade do curso de destino selecionado.",
+        "destination_scope": (
+            "Matriz de destino selecionada na análise."
+            if only_target_matrix else
+            "Todos os cursos e matrizes da unidade do curso de destino selecionado."
+        ),
         "source_plans": [
             {"text": extrair_texto_documento(name, content)}
             for name, content in plans
