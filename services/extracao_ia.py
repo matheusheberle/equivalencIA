@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 
 LIMITE_CARACTERES = 60_000
+TEMPO_LIMITE = 240  # segundos
 SITUACOES = ["Aprovado", "Reprovado", "Dispensado", "Aproveitado", "Cursando", "Trancado", "Cancelado", "A cursar"]
 
 _CPF = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b")
@@ -110,20 +111,31 @@ def _chamar_gemini(texto):
         },
     }
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent?key={chave}"
-    requisicao = urllib.request.Request(
-        url,
-        data=json.dumps(corpo, ensure_ascii=False).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(requisicao, timeout=120) as resposta:
-            resultado = json.loads(resposta.read().decode("utf-8"))
-    except urllib.error.HTTPError as erro:
-        # Não repita a URL: ela contém a chave.
-        raise RuntimeError(f"Gemini retornou HTTP {erro.code}") from None
-    except (urllib.error.URLError, TimeoutError) as erro:
-        raise RuntimeError("Gemini não respondeu a tempo") from erro
+    # Copiar uma tabela não exige raciocínio. Os modelos Gemini 3 pensam bastante por
+    # padrão e passam de 2 minutos; pedimos o nível mínimo e, se o modelo não aceitar
+    # o parâmetro (HTTP 400), tentamos um nível acima e depois sem ele.
+    resultado = None
+    for nivel in ("minimal", "low", None):
+        config = dict(corpo["generationConfig"])
+        if nivel:
+            config["thinkingConfig"] = {"thinkingLevel": nivel}
+        requisicao = urllib.request.Request(
+            url,
+            data=json.dumps({**corpo, "generationConfig": config}, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(requisicao, timeout=TEMPO_LIMITE) as resposta:
+                resultado = json.loads(resposta.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as erro:
+            if erro.code == 400 and nivel:
+                continue
+            # Não repita a URL: ela contém a chave.
+            raise RuntimeError(f"Gemini retornou HTTP {erro.code}") from None
+        except (urllib.error.URLError, TimeoutError) as erro:
+            raise RuntimeError("Gemini não respondeu a tempo") from erro
     candidato = (resultado.get("candidates") or [{}])[0]
     motivo_fim = candidato.get("finishReason")
     partes = candidato.get("content", {}).get("parts", [])

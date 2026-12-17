@@ -1,4 +1,6 @@
 import io
+import json
+import urllib.error
 import unittest
 from unittest import mock
 
@@ -109,6 +111,31 @@ class FluxoExtracaoTest(unittest.TestCase):
             registros, _ = extracao_historico.extrair_disciplinas("historico.pdf", b"%PDF")
         chamada.assert_not_called()
         self.assertEqual(registros[0]["codigo"], "123456")
+
+
+class ChamadaGeminiTest(unittest.TestCase):
+    def _resposta(self, corpo):
+        resposta = mock.MagicMock()
+        resposta.__enter__.return_value.read.return_value = json.dumps(corpo).encode()
+        return resposta
+
+    @mock.patch.dict("os.environ", {"GEMINI_API_KEY": "teste"})
+    def test_pede_raciocinio_minimo_e_recua_se_o_modelo_recusar(self):
+        ok = {"candidates": [{"finishReason": "STOP", "content": {"parts": [
+            {"text": json.dumps({"disciplinas": [{"nome": "Ética"}]})}]}}]}
+        erro400 = urllib.error.HTTPError("url", 400, "bad", {}, None)
+        with mock.patch("urllib.request.urlopen", side_effect=[erro400, self._resposta(ok)]) as abrir:
+            itens = extracao_ia._chamar_gemini("texto")
+        enviados = [json.loads(c.args[0].data)["generationConfig"].get("thinkingConfig") for c in abrir.call_args_list]
+        self.assertEqual(enviados, [{"thinkingLevel": "minimal"}, {"thinkingLevel": "low"}])
+        self.assertEqual(itens, [{"nome": "Ética"}])
+
+    @mock.patch.dict("os.environ", {"GEMINI_API_KEY": "teste"})
+    def test_json_cortado_vira_erro_com_motivo(self):
+        cortado = {"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": '{"disciplinas": [{"nome"'}]}}]}
+        with mock.patch("urllib.request.urlopen", return_value=self._resposta(cortado)):
+            with self.assertRaisesRegex(RuntimeError, "MAX_TOKENS"):
+                extracao_ia._chamar_gemini("texto")
 
 
 if __name__ == "__main__":
