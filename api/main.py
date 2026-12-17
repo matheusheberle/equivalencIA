@@ -317,6 +317,26 @@ def _record_ai_result(analysis_id: int, provider: str | None, model: str | None,
     return result
 
 
+def _protocol_label(protocol, analysis_id):
+    """Protocolo por ano (2026/0001); análises sem protocolo mostram o número interno."""
+    return protocol or f"Nº {analysis_id}"
+
+
+def _next_protocol(cursor, unit_id):
+    """Próximo protocolo da unidade no ano corrente. O lock evita dois iguais ao mesmo tempo."""
+    cursor.execute("SELECT pg_advisory_xact_lock(4207, %s)", (unit_id,))
+    cursor.execute(
+        """SELECT EXTRACT(YEAR FROM CURRENT_DATE)::int,
+                  COALESCE(MAX(SPLIT_PART(protocolo, '/', 2)::int), 0) + 1
+             FROM analise
+            WHERE unidade_id = %s
+              AND protocolo LIKE EXTRACT(YEAR FROM CURRENT_DATE)::int || '/%%'""",
+        (unit_id,),
+    )
+    year, seq = cursor.fetchone()
+    return f"{year}/{seq:04d}"
+
+
 def _analysis_payload(analysis_id: int):
     data = _analysis_or_404(analysis_id)
     extraction, disciplines = obter_extracao_historico(analysis_id)
@@ -335,8 +355,11 @@ def _analysis_payload(analysis_id: int):
         target_course = cursor.fetchone()
         cursor.execute("SELECT codigo FROM matriz WHERE id = %s", (data[8],))
         target_matrix = cursor.fetchone()
+        cursor.execute("SELECT protocolo FROM analise WHERE id = %s", (analysis_id,))
+        protocol = cursor.fetchone()
     return {
         "id": data[0],
+        "protocol": _protocol_label(protocol[0] if protocol else None, data[0]),
         "student_name": data[1],
         "student_ra": data[2],
         "term": data[3],
@@ -523,7 +546,7 @@ def analyses(request: Request):
     # Uma consulta só: antes eram 3 consultas (e 3 conexões) por análise, o que
     # deixava o painel vazio por muito tempo com o banco remoto.
     with obter_conexao() as connection, connection.cursor() as cursor:
-        cursor.execute("""SELECT a.id, al.nome, a.data_criacao, a.curso_origem, c.nome,
+        cursor.execute("""SELECT a.id, al.nome, a.data_criacao, a.curso_origem, c.nome, a.protocolo,
                                  count(s.id) AS total,
                                  count(s.id) FILTER (WHERE s.decision = 'pending') AS pendentes,
                                  count(s.id) FILTER (WHERE s.decision IN ('approved', 'rejected')) AS decididas
@@ -532,17 +555,18 @@ def analyses(request: Request):
                             LEFT JOIN curso c ON c.id = a.curso_id
                             LEFT JOIN equivalencia_sugestao s ON s.analysis_id = a.id
                            WHERE a.unidade_id = %s
-                           GROUP BY a.id, al.nome, a.data_criacao, a.curso_origem, c.nome
+                           GROUP BY a.id, al.nome, a.data_criacao, a.curso_origem, c.nome, a.protocolo
                            ORDER BY a.data_criacao DESC, a.id DESC""", (request.state.coordinator["unit_id"],))
         records = cursor.fetchall()
     result = []
-    for analysis_id, student, created, origin, destination, total, pending, decided in records:
+    for analysis_id, student, created, origin, destination, protocol, total, pending, decided in records:
         status = "review" if pending else ("complete" if total and decided == total else "progress")
         stage = "Aguardando revisão" if status == "review" else (
             "Concluída" if status == "complete" else "Em andamento"
         )
         result.append({
             "id": analysis_id,
+            "protocol": _protocol_label(protocol, analysis_id),
             "student_name": student,
             "origin_course": origin,
             "target_course": destination,
@@ -597,12 +621,12 @@ async def create_analysis(
             cursor.execute(
                 """INSERT INTO analise
                      (unidade_id, aluno_id, semestre_ano, curso_origem, situacao_origem,
-                      procedencia, curso_id, matriz_id)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                      procedencia, curso_id, matriz_id, protocolo)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
                 (
                     unit_id, student_id, term, origin_course.strip() or None,
                     origin_status.strip() or None, origin_institution.strip() or None,
-                    target_course_id, target_matrix_id,
+                    target_course_id, target_matrix_id, _next_protocol(cursor, unit_id),
                 ),
             )
             analysis_id = cursor.fetchone()[0]

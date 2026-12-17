@@ -128,7 +128,7 @@ function App() {
   }
 
   const filtered = useMemo(() => analyses.filter((item) =>
-    (item.student_name + " " + item.origin_course + " " + item.id)
+    (item.student_name + " " + item.origin_course + " " + (item.protocol || item.id))
       .toLowerCase().includes(search.toLowerCase())), [analyses, search]);
 
   function change(key, value) { setForm((current) => ({ ...current, [key]: value })); }
@@ -266,7 +266,7 @@ function App() {
               {theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
               <span>{theme === "dark" ? "Tema claro" : "Modo noturno"}</span>
             </button>
-            <div className="breadcrumbs"><span>Coordenação</span><span className="crumb-slash">/</span><strong>{screen === "wizard" ? (activeId ? "Análise " + activeId : "Nova análise") : screen === "list" ? "Análises" : "Visão geral"}</strong></div>
+            <div className="breadcrumbs"><span>Coordenação</span><span className="crumb-slash">/</span><strong>{screen === "wizard" ? (activeId ? "Análise de " + (analysis?.student_name || "…") : "Nova análise") : screen === "list" ? "Análises" : "Visão geral"}</strong>{screen === "wizard" && activeId && analysis?.protocol && <span className="crumb-protocol">Protocolo {analysis.protocol}</span>}</div>
           </div>
           <div className="topbar-actions"><span className="secure-tag"><ShieldCheck size={14} /> Área da coordenação</span><button className="icon-button" title="Sair" onClick={signOut}><LogOut size={16} /></button></div>
         </header>
@@ -370,7 +370,7 @@ function Students({ students, search, setSearch, onSave }) {
 }
 function AnalysisList({ analyses, search, setSearch, onOpen, compact }) {
   return <div className="table-wrap">{!compact && <div className="table-tools"><label className="search-box"><Search size={16} /><input value={search || ""} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar por aluno, curso ou protocolo" /></label><button className="button button-quiet"><Menu size={15} /> Filtros</button></div>}
-    {analyses.length ? <table><thead><tr><th>ALUNO / PROTOCOLO</th><th>CURSO DE ORIGEM</th><th>CURSO DE DESTINO</th><th>ETAPA</th><th>ATUALIZADO</th><th></th></tr></thead><tbody>{analyses.map((a) => <tr key={a.id} onClick={() => onOpen(a.id)}><td><div className="student-cell"><div className="table-avatar">{(a.student_name || "A").split(" ").map((s) => s[0]).slice(0, 2).join("")}</div><div><strong>{a.student_name || "Aluno"}</strong><small>EQ-{String(a.id).padStart(5, "0")}</small></div></div></td><td>{a.origin_course || "—"}</td><td>{a.target_course || "—"}</td><td><span className={"status-pill " + (a.status === "complete" ? "status-done" : a.status === "review" ? "status-review" : "status-progress")}><i />{a.stage || (a.status === "complete" ? "Concluída" : "Em andamento")}</span></td><td>{a.updated_at || "Agora"}</td><td><button className="row-arrow"><ArrowRight size={16} /></button></td></tr>)}</tbody></table> : <div className="table-empty">Nenhum resultado encontrado.</div>}</div>;
+    {analyses.length ? <table><thead><tr><th>ALUNO / PROTOCOLO</th><th>CURSO DE ORIGEM</th><th>CURSO DE DESTINO</th><th>ETAPA</th><th>ATUALIZADO</th><th></th></tr></thead><tbody>{analyses.map((a) => <tr key={a.id} onClick={() => onOpen(a.id)}><td><div className="student-cell"><div className="table-avatar">{(a.student_name || "A").split(" ").map((s) => s[0]).slice(0, 2).join("")}</div><div><strong>{a.student_name || "Aluno"}</strong><small>Protocolo {a.protocol || a.id}</small></div></div></td><td>{a.origin_course || "—"}</td><td>{a.target_course || "—"}</td><td><span className={"status-pill " + (a.status === "complete" ? "status-done" : a.status === "review" ? "status-review" : "status-progress")}><i />{a.stage || (a.status === "complete" ? "Concluída" : "Em andamento")}</span></td><td>{a.updated_at || "Agora"}</td><td><button className="row-arrow"><ArrowRight size={16} /></button></td></tr>)}</tbody></table> : <div className="table-empty">Nenhum resultado encontrado.</div>}</div>;
 }
 function AnalysisPanel({ analysis, busy, onExtract, onAnalyze, onReview }) {
   const [edited, setEdited] = useState([]);
