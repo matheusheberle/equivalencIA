@@ -32,6 +32,7 @@ from database import (
 from services.comparacao_carga_horaria import comparar_carga_horaria
 from services.documentos import extrair_texto_documento, validar_historico, validar_plano_origem
 from services.extracao_historico import extrair_disciplinas
+from services.extracao_ia import anonimizar
 from services.situacao_academica import classificar_situacao
 from services.equivalencia_agent import get_agent
 from services.parecer_modelo import DadosParecer, Equivalencia, caminho_modelo, preencher_modelo
@@ -1074,6 +1075,7 @@ def _fold(text):
     return "".join(out)
 
 
+_MATRICULA = re.compile(r"((?:Aluno|Matr[íi]cula|RA)\s*:)\s*[\d.\-/]{5,}", re.I)
 SYLLABUS_EXCERPT_LIMIT = int(os.getenv("SYLLABUS_EXCERPT_LIMIT", "4000"))
 
 
@@ -1146,7 +1148,11 @@ def _build_agent_context(analysis_id: int, only_target_matrix: bool = False):
             (analysis_id,),
         )
         plans = cursor.fetchall()
-    plan_texts = [extrair_texto_documento(name, content) for name, content in plans]
+    # Os planos vão para um serviço externo: tira nome, RA e matrícula do aluno, como no histórico.
+    plan_texts = [
+        _MATRICULA.sub(r"\1 [MATRÍCULA]", anonimizar(extrair_texto_documento(name, content), data[1], data[2]))
+        for name, content in plans
+    ]
     excerpts = _syllabus_excerpts("\n".join(plan_texts), [source[2] for source in eligible if source[2]])
     candidates = []
     for source in eligible:
