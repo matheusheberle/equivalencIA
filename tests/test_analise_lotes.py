@@ -71,14 +71,37 @@ class LotesTest(unittest.TestCase):
         with mock.patch.object(main, "_save_suggestions"), self.assertRaisesRegex(RuntimeError, "b"):
             main._run_ai_batches(1, agente, _contexto(range(1, 9), [100]), "gemini", "m")
 
-    def test_sugestao_fora_do_lote_e_recusada(self):
-        def fora_do_lote(contexto):
-            return {"status": "matched", "message": "ok", "suggestions": [{
-                "source_id": 99, "target_id": 100, "confidence": 0.5, "rationale": "x", "evidence": {}}]}
-        agente = AgenteFalso([fora_do_lote])
-        with mock.patch.object(main, "_save_suggestions") as salvar, self.assertRaises(ValueError):
-            main._run_ai_batches(1, agente, _contexto([1], [100]), "gemini", "m")
+    def test_sugestao_fora_do_lote_e_descartada_sem_perder_as_validas(self):
+        def mistura(contexto):
+            par = contexto["candidates"][0]
+            return {"status": "matched", "message": "ok", "suggestions": [
+                {"source_id": 99, "target_id": 100, "confidence": 0.5, "rationale": "x", "evidence": {}},
+                {"source_id": par["source"]["id"], "target_id": par["target"]["id"], "confidence": 0.9,
+                 "rationale": "Conteúdo equivalente", "evidence": {}},
+                {"source_id": par["source"]["id"], "target_id": par["target"]["id"], "confidence": 0.9,
+                 "rationale": "repetida", "evidence": {}}]}
+        agente = AgenteFalso([mistura])
+        with mock.patch.object(main, "_save_suggestions") as salvar:
+            status, mensagem = main._run_ai_batches(1, agente, _contexto([1], [100]), "gemini", "m")
+        self.assertEqual(status, "matched")
+        self.assertEqual(len(salvar.call_args[0][1]), 1)
+        self.assertNotIn("não foram concluídos", mensagem)
+
+    def test_so_sugestoes_invalidas_vira_sem_correspondencia(self):
+        agente = AgenteFalso([{"status": "matched", "message": "ok", "suggestions": [
+            {"source_id": 99, "target_id": 100, "confidence": 0.5, "rationale": "x", "evidence": {}}]}])
+        with mock.patch.object(main, "_save_suggestions") as salvar:
+            status, _ = main._run_ai_batches(1, agente, _contexto([1], [100]), "gemini", "m")
         salvar.assert_not_called()
+        self.assertEqual(status, "no_match")
+
+    def test_lote_sobrecarregado_e_repetido_uma_vez(self):
+        agente = AgenteFalso([RuntimeError("Gemini retornou HTTP 503; serviço sobrecarregado"), _sugere_primeiro_par])
+        with mock.patch.object(main, "_save_suggestions") as salvar, mock.patch.object(main.time, "sleep") as dormir:
+            status, mensagem = main._run_ai_batches(1, agente, _contexto([1], [100]), "gemini", "m")
+        salvar.assert_called_once()
+        dormir.assert_called_once_with(main.AI_BATCH_RETRY_PAUSE)
+        self.assertNotIn("não foram concluídos", mensagem)
 
     def test_pausa_entre_lotes(self):
         agente = AgenteFalso([SEM_CORRESPONDENCIA] * 3)

@@ -703,17 +703,22 @@ def _normalize_agent_result(output, context):
         raise ValueError("A resposta da IA precisa explicar o resultado.")
     if not isinstance(suggestions, list):
         raise ValueError("A IA não retornou uma lista de sugestões.")
-    if status == "matched" and not suggestions:
-        raise ValueError("A IA classificou como correspondência, mas não retornou sugestões.")
-    if status != "matched" and suggestions:
-        raise ValueError("A IA retornou sugestões junto a uma classificação sem correspondência.")
-    _validate_agent_suggestions(suggestions, context)
+    # Sugestões inválidas (par fora dos elegíveis, repetidas, sem motivo) são descartadas
+    # uma a uma; antes, uma única sugestão errada derrubava o lote inteiro.
+    suggestions = _validate_agent_suggestions(suggestions, context)
+    if suggestions:
+        status = "matched"
+    elif status == "matched":
+        status = "no_match"
+        message = message or "A IA não encontrou correspondências válidas."
     return status, message, suggestions
 
 
 AI_BATCH_SIZE = int(os.getenv("AI_BATCH_SIZE", "6"))
 # Pausa entre lotes para respeitar o limite por minuto do plano gratuito do Gemini.
 AI_BATCH_PAUSE = float(os.getenv("AI_BATCH_PAUSE", "6"))
+# Pausa antes de repetir um lote que falhou porque o Gemini estava sobrecarregado.
+AI_BATCH_RETRY_PAUSE = float(os.getenv("AI_BATCH_RETRY_PAUSE", "20"))
 
 
 def _run_ai_batches(analysis_id, agent, context, provider, model):
@@ -730,7 +735,15 @@ def _run_ai_batches(analysis_id, agent, context, provider, model):
         wanted = set(batch)
         sub_context = {**context, "candidates": [c for c in context["candidates"] if c["source"]["id"] in wanted]}
         try:
-            status, _, suggestions = _normalize_agent_result(agent.analyze(sub_context), sub_context)
+            try:
+                status, _, suggestions = _normalize_agent_result(agent.analyze(sub_context), sub_context)
+            except RuntimeError as error:
+                if "sobrecarregado" not in str(error) and "HTTP 429" not in str(error):
+                    raise
+                # Gemini sobrecarregado: espera um pouco mais e tenta o lote uma última vez.
+                logger.info("Lote da análise %s: Gemini sobrecarregado, nova tentativa em %ss", analysis_id, AI_BATCH_RETRY_PAUSE)
+                time.sleep(AI_BATCH_RETRY_PAUSE)
+                status, _, suggestions = _normalize_agent_result(agent.analyze(sub_context), sub_context)
         except Exception as error:  # noqa: BLE001 - registrado e resumido abaixo
             failures += 1
             last_error = error
@@ -1072,25 +1085,40 @@ def _save_suggestions(analysis_id, suggestions, provider, model):
 
 
 def _validate_agent_suggestions(suggestions, context):
+    """Devolve só as sugestões válidas; as inválidas são registradas no log e descartadas."""
     if not isinstance(suggestions, list):
         raise ValueError("O agente deve retornar uma lista estruturada de sugestões.")
     allowed = {
         (candidate["source"]["id"], candidate["target"]["id"])
         for candidate in context["candidates"]
     }
-    seen = set()
+    seen, valid, dropped = set(), [], []
     for suggestion in suggestions:
+        if not isinstance(suggestion, dict):
+            dropped.append("formato inválido")
+            continue
         pair = (suggestion.get("source_id"), suggestion.get("target_id"))
-        if pair not in allowed or pair in seen:
-            raise ValueError("O agente retornou uma relação fora das evidências elegíveis.")
-        confidence = suggestion.get("confidence")
-        if confidence is not None and not 0 <= float(confidence) <= 1:
-            raise ValueError("Confiança deve estar entre 0 e 1.")
-        if not str(suggestion.get("rationale", "")).strip():
-            raise ValueError("Cada sugestão precisa explicar seu motivo.")
-        if not isinstance(suggestion.get("evidence", {}), dict):
-            raise ValueError("As evidências devem ser retornadas em formato estruturado.")
-        seen.add(pair)
+        try:
+            confidence = suggestion.get("confidence")
+            confidence_ok = confidence is None or 0 <= float(confidence) <= 1
+        except (TypeError, ValueError):
+            confidence_ok = False
+        if pair not in allowed:
+            dropped.append(f"par fora dos elegíveis {pair}")
+        elif pair in seen:
+            dropped.append(f"par repetido {pair}")
+        elif not confidence_ok:
+            dropped.append(f"confiança inválida {pair}")
+        elif not str(suggestion.get("rationale", "")).strip():
+            dropped.append(f"sem motivo {pair}")
+        elif not isinstance(suggestion.get("evidence", {}), dict):
+            dropped.append(f"evidências fora do formato {pair}")
+        else:
+            seen.add(pair)
+            valid.append(suggestion)
+    if dropped:
+        logger.warning("Sugestões da IA descartadas: %s", "; ".join(dropped))
+    return valid
 
 
 @app.patch("/api/analyses/{analysis_id}/suggestions/{suggestion_id}")
