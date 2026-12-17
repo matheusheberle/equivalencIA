@@ -1,20 +1,57 @@
 import os
 import re
+import threading
 
 import psycopg
+from psycopg_pool import ConnectionPool
 from dotenv import load_dotenv
 
 load_dotenv()
 
 
+_pool = None
+_pool_lock = threading.Lock()
+
+
+def _parametros_conexao():
+    return {
+        "host": os.getenv("DB_HOST"),
+        "port": os.getenv("DB_PORT"),
+        "dbname": os.getenv("DB_NAME"),
+        "user": os.getenv("DB_USER"),
+        "password": os.getenv("DB_PASSWORD"),
+    }
+
+
+def _obter_pool():
+    """Conjunto de conexões reaproveitadas.
+
+    Abrir uma conexão nova com o banco remoto custa centenas de milissegundos, e
+    cada ação da interface fazia várias. O pool mantém poucas conexões abertas,
+    testa cada uma antes do uso e fecha as ociosas."""
+    global _pool
+    if _pool is None:
+        with _pool_lock:
+            if _pool is None:
+                _pool = ConnectionPool(
+                    kwargs=_parametros_conexao(),
+                    min_size=1,
+                    max_size=int(os.getenv("DB_POOL_MAX", "5")),
+                    max_idle=300,
+                    timeout=10,
+                    check=ConnectionPool.check_connection,
+                    open=True,
+                )
+    return _pool
+
+
 def obter_conexao():
-    return psycopg.connect(
-        host=os.getenv("DB_HOST"),
-        port=os.getenv("DB_PORT"),
-        dbname=os.getenv("DB_NAME"),
-        user=os.getenv("DB_USER"),
-        password=os.getenv("DB_PASSWORD")
-    )
+    """Use sempre com `with`: confirma a transação ao sair e devolve a conexão ao pool.
+
+    Defina DB_POOL=off para abrir uma conexão por uso, como antes."""
+    if os.getenv("DB_POOL", "on").strip().lower() in ("off", "false", "0", "no"):
+        return psycopg.connect(**_parametros_conexao())
+    return _obter_pool().connection()
 
 
 def testar_conexao():

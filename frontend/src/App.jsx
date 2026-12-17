@@ -217,8 +217,9 @@ function App() {
   }
   async function saveDecision(suggestionId, decision) {
     try {
-      await decideSuggestion(activeId, suggestionId, decision, "");
-      setAnalysis(await getAnalysis(activeId));
+      // A resposta já traz a análise atualizada; não é preciso pedir de novo.
+      const updated = await decideSuggestion(activeId, suggestionId, decision, "");
+      setAnalysis((a) => ({ ...a, ...updated }));
       setNotice("Decisão do coordenador salva.");
     } catch (e) { setError(e.message); }
   }

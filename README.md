@@ -140,6 +140,8 @@ A API usa `REPORT_TEMPLATE_PATH` para abrir um modelo DOCX e substituir marcador
 
 ## Banco e dados
 
+A API reaproveita conexões com um pool (`psycopg_pool`, até `DB_POOL_MAX` conexões, padrão 5), porque abrir uma conexão nova com um banco remoto custa centenas de milissegundos. Defina `DB_POOL=off` para voltar a abrir uma conexão por uso.
+
 `sql/schema.sql` descreve uma base nova. Migrações em `sql/migrations/` são incrementais e devem ser aplicadas uma única vez na base existente apropriada. Para o fluxo React, execute `sql/migrations/auth_coordenacao.sql` e `sql/migrations/equivalencias_ia.sql`. A migração não é executada automaticamente pela API.
 
 Arquivos enviados permanecem associados à análise no PostgreSQL. Há limite padrão de 20 MB por documento, configurável em `MAX_DOCUMENT_BYTES`.
