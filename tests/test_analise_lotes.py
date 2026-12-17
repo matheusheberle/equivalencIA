@@ -103,6 +103,42 @@ class LotesTest(unittest.TestCase):
         dormir.assert_called_once_with(main.AI_BATCH_RETRY_PAUSE)
         self.assertNotIn("não foram concluídos", mensagem)
 
+    def test_disciplina_pulada_e_reanalisada_sozinha(self):
+        def lote(contexto):
+            par = contexto["candidates"][0]
+            return {"status": "matched", "message": "ok", "suggestions": [{
+                "source_id": par["source"]["id"], "target_id": par["target"]["id"], "confidence": 0.9,
+                "rationale": "Equivalente", "evidence": {}}],
+                "source_reviews": [{"source_id": par["source"]["id"], "verdict": "match", "reason": "ok"},
+                                   {"source_id": 2, "verdict": "no_match", "reason": "Sem destino parecido."}]}
+
+        def sozinha(contexto):
+            par = contexto["candidates"][0]
+            return {"status": "matched", "message": "ok", "suggestions": [{
+                "source_id": par["source"]["id"], "target_id": par["target"]["id"], "confidence": 0.8,
+                "rationale": "Achou na reanálise", "evidence": {}}],
+                "source_reviews": [{"source_id": par["source"]["id"], "verdict": "match", "reason": "ok"}]}
+        agente = AgenteFalso([lote, sozinha])
+        with mock.patch.object(main, "_save_suggestions") as salvar, \
+                mock.patch.object(main, "_save_source_reviews") as pareceres:
+            status, mensagem = main._run_ai_batches(1, agente, _contexto([1, 2, 3], [100]), "gemini", "m")
+        self.assertEqual(agente.lotes, [[1, 2, 3], [3]])
+        self.assertEqual(salvar.call_count, 2)
+        verdicts, covered = pareceres.call_args[0][1], pareceres.call_args[0][2]
+        self.assertEqual(verdicts, {2: ("no_match", "Sem destino parecido.")})
+        self.assertEqual(covered, {1, 3})
+        self.assertIn("2 sugestão", mensagem)
+
+    def test_reanalise_sem_par_guarda_motivo(self):
+        lote = {"status": "no_match", "message": "nada", "suggestions": [], "source_reviews": []}
+        sozinha = {"status": "insufficient_data", "message": "x", "suggestions": [],
+                   "source_reviews": [{"source_id": 1, "verdict": "insufficient_data", "reason": "Ementa curta."}]}
+        agente = AgenteFalso([lote, sozinha])
+        with mock.patch.object(main, "_save_suggestions"), \
+                mock.patch.object(main, "_save_source_reviews") as pareceres:
+            main._run_ai_batches(1, agente, _contexto([1], [100]), "gemini", "m")
+        self.assertEqual(pareceres.call_args[0][1], {1: ("insufficient_data", "Ementa curta.")})
+
     def test_pausa_entre_lotes(self):
         agente = AgenteFalso([SEM_CORRESPONDENCIA] * 3)
         with mock.patch.object(main, "_save_suggestions"), mock.patch.object(main, "AI_BATCH_PAUSE", 6), \

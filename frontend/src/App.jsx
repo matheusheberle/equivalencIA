@@ -208,7 +208,7 @@ function App() {
     setBusy(true); setAiRunning(true); setError(""); setNotice("");
     try {
       const result = await requestAiAnalysis(activeId);
-      setAnalysis((a) => ({ ...a, suggestions: result.suggestions, ai_result: result.ai_result || null, ai_analysis_done: true }));
+      setAnalysis((a) => ({ ...a, suggestions: result.suggestions, ai_result: result.ai_result || null, source_reviews: result.source_reviews || [], ai_analysis_done: true }));
       setStep(5);
       if (result.ai_result?.status !== "matched" && result.ai_result?.message) setNotice(result.ai_result.message);
     } catch (e) {
@@ -553,8 +553,26 @@ function ReviewPanel({ analysis, busy, aiRunning, onRetryAi, onDecision, onManua
     </div>}
     {suggestions.length > 0 && <ReviewSummary suggestions={suggestions} busy={busy} onDecision={onDecision} />}
     {suggestions.map((s) => <SuggestionCard key={s.id} s={s} showTarget={new Set(suggestions.map((x) => x.target_course + x.target_matrix)).size > 1} onDecision={onDecision} />)}
+    {!aiRunning && <UnmatchedSources reviews={analysis?.source_reviews || []} />}
     <ManualSuggestionForm analysisId={analysis?.id} onSubmit={onManual} />
   </div>;
+}
+
+const VERDICT_LABEL = { no_match: "Sem destino equivalente", insufficient_data: "Falta ementa ou conteúdo", error: "Não analisada" };
+
+function UnmatchedSources({ reviews }) {
+  if (!reviews.length) return null;
+  return <section className="unmatched">
+    <div className="unmatched-head">
+      <strong>{reviews.length} disciplina{reviews.length > 1 ? "s" : ""} aprovada{reviews.length > 1 ? "s" : ""} sem sugestão</strong>
+      <span>A IA analisou e não sugeriu equivalência. Confira o motivo; se discordar, registre a correspondência manualmente logo abaixo.</span>
+    </div>
+    <ul>{reviews.map((r) => <li key={r.source_id}>
+      <div><strong>{r.source_name}</strong>{r.source_hours ? <small> · {r.source_hours}h</small> : null}</div>
+      <span className={"verdict verdict-" + r.verdict}>{VERDICT_LABEL[r.verdict] || r.verdict}</span>
+      <p>{r.reason}</p>
+    </li>)}</ul>
+  </section>;
 }
 
 const EVIDENCE_FIELDS = [["overlap", "Pontos em comum"], ["source_topics", "Conteúdo de origem"], ["target_topics", "Conteúdo de destino"], ["workload", "Carga horária"], ["limitations", "Limitações dos dados"]];

@@ -382,6 +382,7 @@ def _analysis_payload(analysis_id: int):
             "rows": [_disciplina_extraida_payload(row) for row in disciplines],
         },
         "suggestions": _suggestions(analysis_id),
+        "source_reviews": _safe_source_reviews(analysis_id),
         "ai_result": _latest_ai_result(analysis_id),
     }
 
@@ -761,6 +762,83 @@ def _mark_tolerance(suggestions, context):
             evidence["workload_tolerance"] = True
 
 
+AI_SINGLE_RETRY_LIMIT = int(os.getenv("AI_SINGLE_RETRY_LIMIT", "12"))
+
+
+def _source_reviews(output, context):
+    """Pareceres por disciplina de origem devolvidos pela IA; None se ela não mandou nenhum."""
+    if not isinstance(output, dict) or not isinstance(output.get("source_reviews"), list):
+        return None
+    valid_ids = {c["source"]["id"] for c in context["candidates"]}
+    reviews = {}
+    for item in output["source_reviews"]:
+        if not isinstance(item, dict) or item.get("source_id") not in valid_ids:
+            continue
+        verdict = item.get("verdict")
+        reason = str(item.get("reason") or "").strip()
+        if verdict in {"match", "no_match", "insufficient_data"}:
+            reviews[item["source_id"]] = (verdict, reason or "Sem motivo informado.")
+    return reviews
+
+
+def _analyze_once(agent, sub_context, analysis_id):
+    """Uma chamada à IA, com uma última tentativa se o Gemini estiver sobrecarregado."""
+    try:
+        output = agent.analyze(sub_context)
+    except RuntimeError as error:
+        if "sobrecarregado" not in str(error) and "HTTP 429" not in str(error):
+            raise
+        logger.info("Análise %s: Gemini sobrecarregado, nova tentativa em %ss", analysis_id, AI_BATCH_RETRY_PAUSE)
+        time.sleep(AI_BATCH_RETRY_PAUSE)
+        output = agent.analyze(sub_context)
+    status, _, suggestions = _normalize_agent_result(output, sub_context)
+    return status, suggestions, _source_reviews(output, sub_context)
+
+
+def _save_source_reviews(analysis_id, verdicts, covered):
+    """Guarda o motivo das disciplinas sem sugestão e limpa o das que agora têm."""
+    with obter_conexao() as connection, connection.cursor() as cursor:
+        if covered:
+            cursor.execute(
+                "DELETE FROM analise_ia_parecer_origem WHERE analysis_id = %s AND discipline_extra_id = ANY(%s)",
+                (analysis_id, list(covered)),
+            )
+        for source_id, (verdict, reason) in verdicts.items():
+            cursor.execute(
+                """INSERT INTO analise_ia_parecer_origem (analysis_id, discipline_extra_id, verdict, reason)
+                   VALUES (%s, %s, %s, %s)
+                   ON CONFLICT (analysis_id, discipline_extra_id)
+                   DO UPDATE SET verdict = EXCLUDED.verdict, reason = EXCLUDED.reason,
+                                 created_at = CURRENT_TIMESTAMP""",
+                (analysis_id, source_id, verdict, reason),
+            )
+
+
+def _safe_source_reviews(analysis_id):
+    try:
+        return _source_review_list(analysis_id)
+    except Exception:  # noqa: BLE001 - tabela ainda não criada neste banco
+        logger.warning("Pareceres por disciplina indisponíveis (analysis_id=%s)", analysis_id)
+        return []
+
+
+def _source_review_list(analysis_id):
+    with obter_conexao() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """SELECT p.discipline_extra_id, de.nome, de.carga_horaria, p.verdict, p.reason
+                 FROM analise_ia_parecer_origem p
+                 JOIN disciplina_extraida de ON de.id = p.discipline_extra_id
+                WHERE p.analysis_id = %s
+                  AND NOT EXISTS (SELECT 1 FROM equivalencia_sugestao s
+                                   WHERE s.analysis_id = p.analysis_id
+                                     AND s.discipline_extra_id = p.discipline_extra_id)
+                ORDER BY de.id""",
+            (analysis_id,),
+        )
+        return [{"source_id": r[0], "source_name": r[1], "source_hours": r[2], "verdict": r[3], "reason": r[4]}
+                for r in cursor.fetchall()]
+
+
 def _run_ai_batches(analysis_id, agent, context, provider, model):
     """Compara em lotes de disciplinas de origem para não exceder o limite do modelo.
 
@@ -768,22 +846,14 @@ def _run_ai_batches(analysis_id, agent, context, provider, model):
     o erro do último é propagado."""
     source_ids = list(dict.fromkeys(c["source"]["id"] for c in context["candidates"]))
     batches = [source_ids[i:i + AI_BATCH_SIZE] for i in range(0, len(source_ids), AI_BATCH_SIZE)]
-    total, statuses, failures, last_error = 0, [], 0, None
+    total, statuses, failures, last_error, single_retries = 0, [], 0, None, 0
     for index, batch in enumerate(batches):
         if index and AI_BATCH_PAUSE > 0:
             time.sleep(AI_BATCH_PAUSE)
         wanted = set(batch)
         sub_context = {**context, "candidates": [c for c in context["candidates"] if c["source"]["id"] in wanted]}
         try:
-            try:
-                status, _, suggestions = _normalize_agent_result(agent.analyze(sub_context), sub_context)
-            except RuntimeError as error:
-                if "sobrecarregado" not in str(error) and "HTTP 429" not in str(error):
-                    raise
-                # Gemini sobrecarregado: espera um pouco mais e tenta o lote uma última vez.
-                logger.info("Lote da análise %s: Gemini sobrecarregado, nova tentativa em %ss", analysis_id, AI_BATCH_RETRY_PAUSE)
-                time.sleep(AI_BATCH_RETRY_PAUSE)
-                status, _, suggestions = _normalize_agent_result(agent.analyze(sub_context), sub_context)
+            status, suggestions, reviews = _analyze_once(agent, sub_context, analysis_id)
         except Exception as error:  # noqa: BLE001 - registrado e resumido abaixo
             failures += 1
             last_error = error
@@ -795,6 +865,46 @@ def _run_ai_batches(analysis_id, agent, context, provider, model):
         if suggestions:
             _save_suggestions(analysis_id, suggestions, provider, model)
             total += len(suggestions)
+        covered = {s["source_id"] for s in suggestions}
+        verdicts = {}
+        if reviews is not None:
+            verdicts = {sid: v for sid, v in reviews.items() if sid not in covered and v[0] != "match"}
+            # Disciplinas que a IA pulou (ou disse "match" sem sugestão válida) são
+            # analisadas de novo, uma por vez, para nenhuma ficar de fora em silêncio.
+            skipped = [sid for sid in batch if sid not in covered and sid not in verdicts]
+            for sid in skipped:
+                if single_retries >= AI_SINGLE_RETRY_LIMIT:
+                    verdicts[sid] = ("error", "Não reanalisada: limite de novas tentativas atingido. Solicite a análise de novo.")
+                    continue
+                single_retries += 1
+                if AI_BATCH_PAUSE > 0:
+                    time.sleep(AI_BATCH_PAUSE)
+                one = {**context, "candidates": [c for c in context["candidates"] if c["source"]["id"] == sid]}
+                try:
+                    _, one_suggestions, one_reviews = _analyze_once(agent, one, analysis_id)
+                except Exception as error:  # noqa: BLE001
+                    logger.warning("Reanálise individual falhou (analysis_id=%s, origem=%s): %s",
+                                   analysis_id, sid, str(error)[:200])
+                    verdicts[sid] = ("error", "A IA não respondeu para esta disciplina. Solicite a análise de novo.")
+                    continue
+                _mark_tolerance(one_suggestions, one)
+                if one_suggestions:
+                    _save_suggestions(analysis_id, one_suggestions, provider, model)
+                    total += len(one_suggestions)
+                    covered.add(sid)
+                else:
+                    verdicts[sid] = (one_reviews or {}).get(sid) or (
+                        "no_match", "A IA não encontrou destino com conteúdo equivalente.")
+                    if verdicts[sid][0] == "match":
+                        verdicts[sid] = ("no_match", verdicts[sid][1])
+            logger.info("Análise %s: lote %s, %s com sugestão, %s sem par, %s reanalisada(s) sozinha(s)",
+                        analysis_id, index + 1, len(covered), len(verdicts), len(skipped))
+        try:
+            if reviews is not None:
+                _save_source_reviews(analysis_id, verdicts, covered)
+        except Exception as error:  # noqa: BLE001 - o parecer é informativo; não derruba a análise
+            logger.warning("Não foi possível salvar os pareceres por disciplina (analysis_id=%s): %s",
+                           analysis_id, type(error).__name__)
     if failures == len(batches):
         raise last_error
     if total:
@@ -816,7 +926,8 @@ def _run_ai_batches(analysis_id, agent, context, provider, model):
 
 def _finish_ai_analysis(analysis_id, provider, model, status, message):
     ai_result = _record_ai_result(analysis_id, provider, model, status, message)
-    return {"suggestions": _suggestions(analysis_id), "ai_result": ai_result}
+    return {"suggestions": _suggestions(analysis_id), "ai_result": ai_result,
+            "source_reviews": _safe_source_reviews(analysis_id)}
 
 
 @app.post("/api/analyses/{analysis_id}/ai-analysis")
@@ -1076,7 +1187,7 @@ def _fold(text):
 
 
 _MATRICULA = re.compile(r"((?:Aluno|Matr[íi]cula|RA)\s*:)\s*[\d.\-/]{5,}", re.I)
-SYLLABUS_EXCERPT_LIMIT = int(os.getenv("SYLLABUS_EXCERPT_LIMIT", "4000"))
+SYLLABUS_EXCERPT_LIMIT = int(os.getenv("SYLLABUS_EXCERPT_LIMIT", "6000"))
 
 
 def _syllabus_excerpts(plan_text, names):
