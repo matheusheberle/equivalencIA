@@ -16,6 +16,7 @@ RUN pip install --no-cache-dir -r requirements-render.txt
 COPY api ./api
 COPY services ./services
 COPY database.py ./database.py
+COPY documents/modelos ./documents/modelos
 COPY --from=frontend-build /app/frontend/dist ./frontend/dist
 EXPOSE 10000
 CMD ["sh", "-c", "uvicorn api.main:app --host 0.0.0.0 --port ${PORT:-10000}"]

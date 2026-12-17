@@ -136,7 +136,9 @@ Arquivos desta implementação:
 
 ## Parecer institucional
 
-A API usa `REPORT_TEMPLATE_PATH` para abrir um modelo DOCX e substituir marcadores como `{{student_name}}`, `{{student_ra}}`, `{{origin_institution}}`, `{{origin_course}}`, `{{target_course}}`, `{{target_matrix}}`, `{{term}}` e `{{coordinator_note}}`. Se o arquivo não estiver disponível, é gerado um documento provisório. O DOC/PDF de referência enviado contém dados pessoais de alunos e não foi copiado para o repositório. Coloque o modelo oficial DOCX em `documents/modelo_parecer.docx` ou atualize a variável de ambiente quando o arquivo editável correto estiver disponível.
+Quando existe um modelo oficial para o curso de destino em `documents/modelos/<código do curso>.docx` (por exemplo `61927.docx`, Engenharia de Software), o botão de baixar parecer preenche esse formulário (`services/parecer_modelo.py`): nome, RA, ingresso, código do curso, matriz, prazo máximo (lido do próprio modelo) e a origem dos aproveitamentos no cabeçalho; em cada linha de disciplina UNIPAR com equivalência aprovada, o lado da origem recebe ano, código, nome, nota e carga horária, e a nota é repetida na coluna da UNIPAR. As demais linhas recebem "CURSANDO" ou "A CURSAR" com o semestre calculado a partir do ingresso. A linha é encontrada pelo código da disciplina e, se o código não bater, pelo nome; equivalências sem linha no modelo são listadas ao fim do documento. Os modelos guardados aqui não podem conter dados de alunos.
+
+Sem modelo para o curso, a API usa `REPORT_TEMPLATE_PATH` (marcadores como `{{student_name}}`) ou gera um documento provisório.
 
 ## Banco e dados
 

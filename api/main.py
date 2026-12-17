@@ -34,6 +34,7 @@ from services.documentos import extrair_texto_documento, validar_historico, vali
 from services.extracao_historico import extrair_disciplinas
 from services.situacao_academica import classificar_situacao
 from services.equivalencia_agent import get_agent
+from services.parecer_modelo import DadosParecer, Equivalencia, caminho_modelo, preencher_modelo
 
 
 app = FastAPI(title="equivalencIA API", version="0.1.0")
@@ -1039,10 +1040,68 @@ def decide_suggestion(analysis_id: int, suggestion_id: int, payload: SuggestionD
     return _analysis_payload(analysis_id)
 
 
+def _official_report(analysis_id, data, payload):
+    """Preenche o formulário oficial do curso de destino, se houver modelo para ele."""
+    with obter_conexao() as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT codigo FROM curso WHERE id = %s", (data["target_course_id"],))
+        course = cursor.fetchone()
+        template = caminho_modelo(course[0] if course else None)
+        if template is None:
+            return None
+        cursor.execute(
+            """SELECT d.codigo, d.nome, de.nome, de.codigo, de.periodo, de.nota, de.carga_horaria
+                 FROM equivalencia_sugestao s
+                 JOIN disciplina d ON d.id = s.target_discipline_id
+                 JOIN disciplina_extraida de ON de.id = s.discipline_extra_id
+                WHERE s.analysis_id = %s AND s.decision = 'approved'
+                ORDER BY s.id""",
+            (analysis_id,),
+        )
+        rows = cursor.fetchall()
+    dados = DadosParecer(
+        nome=data["student_name"] or "",
+        ra=data["student_ra"] or "",
+        ingresso=data["term"] or "",
+        curso_codigo=course[0],
+        matriz=data["target_matrix"] or "",
+        curso_origem=data["origin_course"] or "",
+        situacao_origem=data["origin_status"] or "",
+        procedencia=data["origin_institution"] or "",
+        observacao=payload.coordinator_note or "",
+        equivalencias=[
+            Equivalencia(
+                destino_codigo=row[0] or "", destino_nome=row[1] or "", origem_nome=row[2] or "",
+                origem_codigo=row[3] or "", origem_periodo=row[4] or "",
+                nota=str(row[5] or ""), carga=str(row[6] or ""),
+            )
+            for row in rows
+        ],
+    )
+    try:
+        document, leftovers = preencher_modelo(template, dados)
+        if leftovers:
+            logger.warning("Parecer %s: %s equivalência(s) sem linha no modelo", analysis_id, len(leftovers))
+        output = BytesIO()
+        document.save(output)
+        output.seek(0)
+        return output
+    except Exception as error:  # noqa: BLE001 - cai para o parecer genérico
+        logger.error("Falha ao preencher o modelo oficial (analysis_id=%s): %s", analysis_id, type(error).__name__)
+        return None
+
+
 @app.post("/api/analyses/{analysis_id}/report")
 def report(analysis_id: int, payload: ReportInput):
     data = _analysis_payload(analysis_id)
     approved = [item for item in data["suggestions"] if item["decision"] == "approved"]
+    filename = "parecer-aproveitamento-" + str(analysis_id) + ".docx"
+    official = _official_report(analysis_id, data, payload)
+    if official is not None:
+        return StreamingResponse(
+            official,
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            headers={"Content-Disposition": "attachment; filename=" + filename},
+        )
     try:
         from docx import Document
         template_path = os.getenv("REPORT_TEMPLATE_PATH", "documents/modelo_parecer.docx")
