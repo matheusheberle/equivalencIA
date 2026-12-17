@@ -20,7 +20,7 @@ O `render.yaml` e o `Dockerfile` publicam a interface React e a API FastAPI no m
 
 1. Envie o repositório para o GitHub e, no Render, crie um **Blueprint** conectado a esse repositório. O Render encontrará o `render.yaml` automaticamente.
 2. No serviço criado, preencha `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` e `DB_PASSWORD` com os dados do banco de teste escolhido.
-3. Para habilitar as sugestões com Gemini, crie uma chave no Google AI Studio e adicione `GEMINI_API_KEY` no Environment do Render. Não coloque a chave no GitHub. O Blueprint seleciona `gemini-2.5-flash` e a integração permanece sem chamadas até a chave ser configurada.
+3. Para habilitar as sugestões com Gemini, crie uma chave no Google AI Studio e adicione `GEMINI_API_KEY` no Environment do Render. Não coloque a chave no GitHub. O Blueprint seleciona `gemini-3.8-flash` e a integração permanece sem chamadas até a chave ser configurada.
 4. Aguarde o deploy concluir e abra a URL `.onrender.com` informada pelo Render. O login existente usa os coordenadores e unidades do banco conectado.
 
 Não coloque senhas ou chaves no GitHub nem no `render.yaml`; informe os dados do banco nos Environment Variables do serviço Render. O `SESSION_SECRET` é gerado pelo Blueprint.
@@ -118,7 +118,7 @@ A IA é uma fonte de sugestões. A decisão acadêmica continua com o coordenado
 
 ## Comparação de conteúdo com IA
 
-A integração usa `services/equivalencia_agent.py`, adaptador REST `GeminiAgent`, com `GEMINI_MODEL` (no Render, `gemini-2.5-flash`). Antes da chamada, a API exige histórico confirmado, disciplina de origem revisada e aprovada, carga horária suficiente, plano de origem com texto legível e conteúdo cadastrado nas disciplinas de destino. O Gemini compara ementas, tópicos, objetivos e carga horária; nome semelhante, sozinho, não é evidência.
+A integração usa `services/equivalencia_agent.py`, adaptador REST `GeminiAgent`, com `GEMINI_MODEL` (no Render, `gemini-3.8-flash`). Antes da chamada, a API exige histórico confirmado, disciplina de origem revisada e aprovada, carga horária suficiente, plano de origem com texto legível e conteúdo cadastrado nas disciplinas de destino. O Gemini compara ementas, tópicos, objetivos e carga horária; nome semelhante, sozinho, não é evidência.
 
 O sistema envia ao Gemini o texto dos planos de origem e os dados acadêmicos usados na comparação; o nome e o RA do aluno não são enviados. Na leitura de históricos de formato desconhecido, o texto do histórico também é enviado, depois de anonimizado (veja “Leitura por IA para formatos desconhecidos”). A cota gratuita pode mudar. Use somente documentos de teste autorizados.
 

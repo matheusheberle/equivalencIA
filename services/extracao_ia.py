@@ -68,7 +68,7 @@ def ia_disponivel():
 
 def _chamar_gemini(texto):
     chave = os.getenv("GEMINI_API_KEY", "").strip()
-    modelo = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    modelo = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
     linha = {
         "type": "OBJECT",
         "properties": {
@@ -105,10 +105,8 @@ def _chamar_gemini(texto):
             "responseMimeType": "application/json",
             "responseSchema": esquema,
             "temperature": 0,
-            # Transcrever uma tabela não exige raciocínio; sem isso o modelo gasta o
-            # limite de saída pensando e devolve um JSON cortado.
-            "thinkingConfig": {"thinkingBudget": 0},
-            "maxOutputTokens": 32768,
+            # Históricos longos geram muitas linhas; evita JSON cortado.
+            "maxOutputTokens": 65536,
         },
     }
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent?key={chave}"

@@ -46,7 +46,7 @@ class GeminiAgent:
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
         if not self.api_key:
             raise RuntimeError("GEMINI_API_KEY não configurada")
-        self.model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+        self.model_name = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
 
     def analyze(self, context: dict) -> dict | list[dict]:
         candidates = []
