@@ -5,7 +5,7 @@ COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml 
 RUN pnpm install --frozen-lockfile
 COPY frontend/ ./
 ENV VITE_API_URL=/api
-RUN pnpm run build
+RUN pnpm run lint && pnpm run build
 
 FROM python:3.12-slim
 WORKDIR /app

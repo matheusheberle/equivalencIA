@@ -35,7 +35,6 @@ function LoginPage({ onLogin }) {
   const [password, setPassword] = useState("");
   const [unitId, setUnitId] = useState("");
   const [busy, setBusy] = useState(false);
-  const [aiRunning, setAiRunning] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => { getUnits().then((items) => { setUnits(items); if (items.length) setUnitId(String(items[0].id)); }).catch((e) => setError(e.message)); }, []);
   async function submit(event) {
@@ -76,6 +75,7 @@ function App() {
   const [students, setStudents] = useState([]);
   const [matrices, setMatrices] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [aiRunning, setAiRunning] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [search, setSearch] = useState("");
