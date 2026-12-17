@@ -54,7 +54,8 @@ class GeminiAgent:
         sources, targets, pairs, tolerance_pairs = {}, {}, [], []
         for item in context["candidates"]:
             src, dst = item["source"], item["target"]
-            sources.setdefault(src["id"], {"id": src["id"], "name": src["name"], "hours": src["hours"]})
+            sources.setdefault(src["id"], {"id": src["id"], "name": src["name"], "hours": src["hours"],
+                                           "syllabus_from_plan": src.get("syllabus")})
             targets.setdefault(dst["id"], {
                 "id": dst["id"],
                 "name": dst["name"],
@@ -68,9 +69,12 @@ class GeminiAgent:
             pairs.append([src["id"], dst["id"]])
             if item.get("workload_check", {}).get("within_tolerance"):
                 tolerance_pairs.append([src["id"], dst["id"]])
+        # Com o trecho de cada ementa já recortado, o plano inteiro (às vezes 100 mil caracteres
+        # por lote) não vai junto; ele só é enviado se faltar o trecho de alguma disciplina.
+        has_excerpts = all(s.get("syllabus_from_plan") for s in sources.values())
         payload = {
             "origin_course": context["origin"].get("course"),
-            "uploaded_source_course_plans": context["source_plans"],
+            "uploaded_source_course_plans": [] if has_excerpts else context["source_plans"],
             "source_disciplines": list(sources.values()),
             "target_disciplines": list(targets.values()),
             "eligible_pairs_source_id_target_id": pairs,
@@ -116,8 +120,10 @@ class GeminiAgent:
             "systemInstruction": {"parts": [{"text": (
                 "Você apoia uma análise acadêmica de equivalência para transferência. "
                 "As disciplinas de origem e de destino vêm listadas uma vez; só sugira pares que estejam em "
-                "eligible_pairs_source_id_target_id (a carga horária já foi conferida). A ementa da origem está "
-                "nos planos enviados, identificada pelo nome da disciplina. "
+                "eligible_pairs_source_id_target_id (a carga horária já foi conferida). A ementa da origem vem em "
+                "source_disciplines[].syllabus_from_plan, recortada do plano de ensino enviado; avalie cada "
+                "disciplina de origem com a ementa dela e confira todos os pares elegíveis de cada uma. "
+                "Se syllabus_from_plan estiver vazio, procure nos planos enviados pelo nome da disciplina. "
                 "Compare ementa, tópicos/conteúdo, objetivos e carga horária. Sugira somente "
                 "pares com sobreposição substantiva; nome parecido sozinho não basta. A carga "
                 "de origem precisa ser igual ou maior; alguns pares entram por uma pequena tolerância "

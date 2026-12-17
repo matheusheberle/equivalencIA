@@ -996,8 +996,11 @@ def plan_coverage(analysis_id: int):
             logger.warning("Plano de ensino ilegível na análise %s: %s", analysis_id, name)
     text = " " + _normalize_name(" ".join(text_parts)) + " "
     missing = [name for name in approved if " " + _normalize_name(name) + " " not in text]
+    excerpts = _syllabus_excerpts("\n".join(text_parts), approved)
     return {"plans": len(plans), "approved": len(approved), "missing": missing,
-            "readable_chars": len(text.strip())}
+            "readable_chars": len(text.strip()),
+            "without_excerpt": [name for name in approved if name not in excerpts],
+            "excerpts": {name: {"chars": len(value), "start": value[:160]} for name, value in excerpts.items()}}
 
 
 @app.post("/api/analyses/{analysis_id}/manual-suggestions", status_code=201)
@@ -1062,6 +1065,54 @@ def _normalize_name(text):
     return re.sub(r"[^a-z0-9]+", " ", text).strip()
 
 
+def _fold(text):
+    """Texto sem acento, minúsculo e só com letras/números, mantendo as posições do original."""
+    out = []
+    for ch in text:
+        base = unicodedata.normalize("NFKD", ch)[:1].lower()
+        out.append(base if base.isascii() and base.isalnum() else " ")
+    return "".join(out)
+
+
+SYLLABUS_EXCERPT_LIMIT = int(os.getenv("SYLLABUS_EXCERPT_LIMIT", "4000"))
+
+
+def _syllabus_excerpts(plan_text, names):
+    """Recorta do plano o trecho de cada disciplina: do nome até o nome de outra disciplina.
+    Se o nome aparece mais de uma vez (sumário, histórico), fica o trecho mais longo."""
+    folded = _fold(plan_text)
+    hits = {}
+    for name in dict.fromkeys(names):
+        words = _normalize_name(name).split()
+        if not words:
+            continue
+        pattern = re.compile(r"(?<![a-z0-9])" + r"\s+".join(map(re.escape, words)) + r"(?![a-z0-9])")
+        hits[name] = [(m.start(), m.end()) for m in pattern.finditer(folded)]
+    def is_heading(end):
+        # Cabeçalho: "ementa", "carga horária" ou "objetivo" logo depois do nome, antes de
+        # qualquer ponto final. Um nome citado no meio de outra ementa termina a frase antes.
+        raw = plan_text[end:end + 300]
+        period = raw.find(".")
+        window = folded[end:end + (period if period >= 0 else 300)]
+        return any(key in window for key in ("ementa", "carga horaria", "objetivo"))
+
+    headings = {name: [span for span in spans if is_heading(span[1])] for name, spans in hits.items()}
+    # Só cabeçalhos delimitam seções: um nome citado dentro de outra ementa não corta o trecho.
+    starts = sorted(start for spans in headings.values() for start, _ in spans)
+    excerpts = {}
+    for name, spans in hits.items():
+        best = ""
+        for start, end in headings[name] or spans:
+            following = [s for s in starts if s >= end]
+            stop = following[0] if following else len(plan_text)
+            chunk = re.sub(r"\s+", " ", plan_text[start:stop]).strip()
+            if len(chunk) > len(best):
+                best = chunk
+        if len(best) > len(name) + 40:
+            excerpts[name] = best[:SYLLABUS_EXCERPT_LIMIT]
+    return excerpts
+
+
 def _build_agent_context(analysis_id: int, only_target_matrix: bool = False):
     """Monta os pares aptos. Para a IA, limita à matriz de destino escolhida na análise;
     a correspondência manual continua podendo usar todas as matrizes da unidade."""
@@ -1095,6 +1146,8 @@ def _build_agent_context(analysis_id: int, only_target_matrix: bool = False):
             (analysis_id,),
         )
         plans = cursor.fetchall()
+    plan_texts = [extrair_texto_documento(name, content) for name, content in plans]
+    excerpts = _syllabus_excerpts("\n".join(plan_texts), [source[2] for source in eligible if source[2]])
     candidates = []
     for source in eligible:
         for target in targets:
@@ -1106,6 +1159,7 @@ def _build_agent_context(analysis_id: int, only_target_matrix: bool = False):
                     "id": source[0], "code": source[1], "name": source[2],
                     "grade": source[3], "hours": source[4], "term": source[5],
                     "status": source[6], "evidence": source[7],
+                    "syllabus": excerpts.get(source[2]),
                 },
                 "target": {
                     "id": target[0], "code": target[1], "name": target[2],
@@ -1130,10 +1184,7 @@ def _build_agent_context(analysis_id: int, only_target_matrix: bool = False):
             if only_target_matrix else
             "Todos os cursos e matrizes da unidade do curso de destino selecionado."
         ),
-        "source_plans": [
-            {"text": extrair_texto_documento(name, content)}
-            for name, content in plans
-        ],
+        "source_plans": [{"text": text} for text in plan_texts],
         "candidates": candidates,
         "constraints": [
             "Only confirmed and explicitly approved source disciplines are eligible.",
