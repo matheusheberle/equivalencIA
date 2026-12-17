@@ -8,7 +8,7 @@ import {
 import {
   createAnalysis, decideSuggestion, downloadReport, extractHistory,
   createStudent, getAnalysis, getAnalyses, getCourses, getMatrices, requestAiAnalysis,
-  searchStudents, updateStudent, addManualSuggestion, getCandidates,
+  searchStudents, updateStudent, addManualSuggestion, getCandidates, getPlanCoverage,
   saveHistoryReview, getSession, getUnits, login, logout, getOriginSuggestions,
   getWorkloadOptions, compareWorkload,
 } from "./api";
@@ -529,7 +529,15 @@ function ReviewPanel({ analysis, busy, aiRunning, onRetryAi, onDecision, onManua
   }[result?.status] || ["Nenhuma sugestão automática", "Não há resultado salvo para esta análise. Você pode registrar a correspondência manualmente."];
 
   const incomplete = /não foram concluídos/.test(result?.message || "");
+  const [coverage, setCoverage] = useState(null);
+  const analysisId = analysis?.id;
+  useEffect(() => { if (analysisId) getPlanCoverage(analysisId).then(setCoverage).catch(() => setCoverage(null)); }, [analysisId]);
   return <div className="review-stage">
+    {coverage && coverage.missing.length > 0 && <div className="inline-warning plan-coverage">
+      <strong>{coverage.plans ? `O plano de ensino enviado não traz ${coverage.missing.length} de ${coverage.approved} disciplinas aprovadas` : "Nenhum plano de ensino da origem foi enviado"}</strong>
+      <span>Sem a ementa da origem, a IA não sugere equivalência para elas. Envie os planos que faltam ou registre a correspondência manualmente abaixo.</span>
+      <details><summary>Ver disciplinas</summary><ul>{coverage.missing.map((n) => <li key={n}>{n}</li>)}</ul></details>
+    </div>}
     {aiRunning && <div className="ai-result-banner ai-running" role="status">
       <strong><LoaderCircle className="spin" size={14} /> A IA está comparando as disciplinas</strong>
       <span>A comparação é feita em lotes e pode levar alguns minutos. As novas sugestões aparecem aqui ao terminar; mantenha esta página aberta.</span>
@@ -590,6 +598,7 @@ function SuggestionCard({ s, showTarget, onDecision }) {
       {conf != null && <span className={"confidence " + (conf >= 85 ? "conf-high" : conf >= 70 ? "conf-mid" : "conf-low")}>{conf}% confiança</span>}
     </div>
     <p>{s.rationale}</p>
+    {ev.workload_tolerance && <div className="tolerance-note">Carga horária de origem um pouco menor que a da UNIPAR (aceita pela tolerância). Confira antes de aprovar.</div>}
     {(items.length > 0 || fallback) && <details className="evidence-details">
       <summary><ShieldCheck size={14} /> Ver evidências</summary>
       {items.length ? <dl>{items.map(([label, v]) => <div key={label}><dt>{label}</dt><dd>{v}</dd></div>)}</dl> : <p>{fallback}</p>}

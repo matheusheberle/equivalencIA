@@ -51,7 +51,7 @@ class GeminiAgent:
     def analyze(self, context: dict) -> dict | list[dict]:
         # Cada disciplina vai uma única vez; os pares só referenciam os ids.
         # Repetir as ementas em todos os pares multiplicava o tamanho da requisição.
-        sources, targets, pairs = {}, {}, []
+        sources, targets, pairs, tolerance_pairs = {}, {}, [], []
         for item in context["candidates"]:
             src, dst = item["source"], item["target"]
             sources.setdefault(src["id"], {"id": src["id"], "name": src["name"], "hours": src["hours"]})
@@ -66,12 +66,15 @@ class GeminiAgent:
                 "objectives": dst.get("objectives"),
             })
             pairs.append([src["id"], dst["id"]])
+            if item.get("workload_check", {}).get("within_tolerance"):
+                tolerance_pairs.append([src["id"], dst["id"]])
         payload = {
             "origin_course": context["origin"].get("course"),
             "uploaded_source_course_plans": context["source_plans"],
             "source_disciplines": list(sources.values()),
             "target_disciplines": list(targets.values()),
             "eligible_pairs_source_id_target_id": pairs,
+            "pairs_with_lower_source_workload_within_tolerance": tolerance_pairs,
         }
         suggestion_schema = {
             "type": "OBJECT",
@@ -117,7 +120,8 @@ class GeminiAgent:
                 "nos planos enviados, identificada pelo nome da disciplina. "
                 "Compare ementa, tópicos/conteúdo, objetivos e carga horária. Sugira somente "
                 "pares com sobreposição substantiva; nome parecido sozinho não basta. A carga "
-                "de origem precisa ser igual ou maior. Se o material da origem não trouxer ementa "
+                "de origem precisa ser igual ou maior; alguns pares entram por uma pequena tolerância "
+                "(pairs_with_lower_source_workload_within_tolerance) e, nesses, cite a diferença de carga em limitations. Se o material da origem não trouxer ementa "
                 "ou evidência suficiente, não invente: não sugira o par. Se a ementa de destino "
                 "também estiver ausente, não trate o nome como prova suficiente. Pode haver mais de uma "
                 "sugestão por disciplina de origem, em cursos diferentes, mas explique diferenças "

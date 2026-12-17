@@ -97,6 +97,9 @@ export async function saveHistoryReview(id, rows, confirm) {
 export async function requestAiAnalysis(id) {
   return (await request("/analyses/" + id + "/ai-analysis", { method: "POST" })).json();
 }
+export async function getPlanCoverage(id) {
+  return (await request("/analyses/" + id + "/plan-coverage")).json();
+}
 export async function getCandidates(id) {
   return (await request("/analyses/" + id + "/candidates")).json();
 }

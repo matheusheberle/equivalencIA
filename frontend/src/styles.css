@@ -220,3 +220,10 @@ html[data-theme="dark"] .suggestion-card.decision-approved{background:#17271f}ht
 
 .crumb-protocol{margin-left:4px;padding:3px 8px;border-radius:20px;background:#eef2fb;color:#4a5f8f;font-size:11px;font-weight:600}
 html[data-theme="dark"] .crumb-protocol{background:#1c2734;color:#a9b8d8}
+
+.plan-coverage{display:flex;flex-direction:column;gap:5px;font-size:12px;margin:0}
+.plan-coverage strong{font-size:13px}.plan-coverage details summary{cursor:pointer;font-weight:700}
+.plan-coverage ul{margin:6px 0 0 18px;padding:0;columns:2}
+.tolerance-note{font-size:12px;color:#93671e;background:#fff4e0;border-radius:6px;padding:7px 10px}
+html[data-theme="dark"] .tolerance-note{background:#3a2f1b;color:#f0c987}
+@media(max-width:720px){.plan-coverage ul{columns:1}}

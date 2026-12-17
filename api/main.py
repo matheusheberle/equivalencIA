@@ -745,6 +745,21 @@ AI_BATCH_PAUSE = float(os.getenv("AI_BATCH_PAUSE", "6"))
 AI_BATCH_RETRY_PAUSE = float(os.getenv("AI_BATCH_RETRY_PAUSE", "20"))
 
 
+def _mark_tolerance(suggestions, context):
+    """Registra nas evidências quando o par só entrou pela tolerância de carga horária."""
+    flagged = {
+        (c["source"]["id"], c["target"]["id"]): c["workload_check"]["reason"]
+        for c in context["candidates"] if c.get("workload_check", {}).get("within_tolerance")
+    }
+    for suggestion in suggestions:
+        reason = flagged.get((suggestion.get("source_id"), suggestion.get("target_id")))
+        if reason:
+            evidence = suggestion.setdefault("evidence", {})
+            previous = str(evidence.get("limitations") or "").strip()
+            evidence["limitations"] = ("ATENÇÃO: " + reason + (" " + previous if previous else "")).strip()
+            evidence["workload_tolerance"] = True
+
+
 def _run_ai_batches(analysis_id, agent, context, provider, model):
     """Compara em lotes de disciplinas de origem para não exceder o limite do modelo.
 
@@ -775,6 +790,7 @@ def _run_ai_batches(analysis_id, agent, context, provider, model):
                            str(error) if isinstance(error, (RuntimeError, ValueError)) else type(error).__name__)
             continue
         statuses.append(status)
+        _mark_tolerance(suggestions, sub_context)
         if suggestions:
             _save_suggestions(analysis_id, suggestions, provider, model)
             total += len(suggestions)
@@ -959,6 +975,31 @@ def check_workload(analysis_id: int, payload: WorkloadComparisonInput):
     }
 
 
+@app.get("/api/analyses/{analysis_id}/plan-coverage")
+def plan_coverage(analysis_id: int):
+    """Diz quais disciplinas de origem aprovadas não aparecem pelo nome nos planos enviados.
+    Sem a ementa no plano, a IA não sugere equivalência para a disciplina."""
+    _analysis_or_404(analysis_id)
+    _, extracted = obter_extracao_historico(analysis_id)
+    approved = [row[2] for row in extracted if row[2] and (row[6] or "").strip().lower().startswith("aprovad")]
+    with obter_conexao() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT nome_arquivo, conteudo FROM documento WHERE analise_id = %s AND tipo = 'plano_ensino_origem'",
+            (analysis_id,),
+        )
+        plans = cursor.fetchall()
+    text_parts = []
+    for name, content in plans:
+        try:
+            text_parts.append(extrair_texto_documento(name, bytes(content)))
+        except Exception:  # noqa: BLE001 - plano ilegível conta como ausente
+            logger.warning("Plano de ensino ilegível na análise %s: %s", analysis_id, name)
+    text = " " + _normalize_name(" ".join(text_parts)) + " "
+    missing = [name for name in approved if " " + _normalize_name(name) + " " not in text]
+    return {"plans": len(plans), "approved": len(approved), "missing": missing,
+            "readable_chars": len(text.strip())}
+
+
 @app.post("/api/analyses/{analysis_id}/manual-suggestions", status_code=201)
 def add_manual_suggestion(analysis_id: int, payload: ManualSuggestionInput):
     data = _analysis_payload(analysis_id)
@@ -994,6 +1035,31 @@ def add_manual_suggestion(analysis_id: int, payload: ManualSuggestionInput):
             ),
         )
     return _analysis_payload(analysis_id)
+
+
+# Tolerância (em %) para carga horária de origem um pouco menor que a da UNIPAR.
+# 0 volta à regra estrita (origem igual ou maior).
+AI_WORKLOAD_TOLERANCE = float(os.getenv("AI_WORKLOAD_TOLERANCE", "10"))
+
+
+def _workload_fit(source_hours, target_hours):
+    """Confere a carga horária; aceita origem até AI_WORKLOAD_TOLERANCE% abaixo do destino."""
+    hours = comparar_carga_horaria(source_hours, target_hours)
+    hours["tolerancia"] = False
+    if hours["atendido"] is False and AI_WORKLOAD_TOLERANCE > 0:
+        if float(hours["origem"]) >= float(hours["destino"]) * (1 - AI_WORKLOAD_TOLERANCE / 100):
+            hours["atendido"] = True
+            hours["tolerancia"] = True
+            hours["motivo"] = (
+                f"Carga de origem ({hours['origem']}h) abaixo da UNIPAR ({hours['destino']}h), "
+                f"dentro da tolerância de {AI_WORKLOAD_TOLERANCE:g}%."
+            )
+    return hours
+
+
+def _normalize_name(text):
+    text = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", " ", text).strip()
 
 
 def _build_agent_context(analysis_id: int, only_target_matrix: bool = False):
@@ -1032,7 +1098,7 @@ def _build_agent_context(analysis_id: int, only_target_matrix: bool = False):
     candidates = []
     for source in eligible:
         for target in targets:
-            hours = comparar_carga_horaria(source[4], target[3])
+            hours = _workload_fit(source[4], target[3])
             if hours["atendido"] is not True:
                 continue
             candidates.append({
@@ -1050,6 +1116,7 @@ def _build_agent_context(analysis_id: int, only_target_matrix: bool = False):
                 },
                 "workload_check": {
                     "eligible": hours["atendido"],
+                    "within_tolerance": hours["tolerancia"],
                     "source_hours": str(hours["origem"]) if hours["origem"] is not None else None,
                     "target_hours": str(hours["destino"]) if hours["destino"] is not None else None,
                     "reason": hours["motivo"],
@@ -1071,7 +1138,8 @@ def _build_agent_context(analysis_id: int, only_target_matrix: bool = False):
         "constraints": [
             "Only confirmed and explicitly approved source disciplines are eligible.",
             "Compare every eligible source discipline against courses and matrices in the destination unit.",
-            "Source workload must be equal to or greater than target workload.",
+            "Source workload must be equal to or greater than target workload, or within the "
+            "tolerance already flagged in workload_check.within_tolerance.",
             "Never invent data; cite evidence from the source documents and target syllabus.",
             "Return suggestions only; the coordinator makes the final decision.",
         ],
