@@ -71,6 +71,12 @@ Arquivos alterados para esta correção:
 
 A API e o banco já armazenam nota e período, então esta correção não exige alteração de esquema ou migração.
 
+### Leitura por IA para formatos desconhecidos
+
+Os formatos já conhecidos (histórico UNIPAR, histórico UNIOESTE e formulário de equivalência UNIPAR) continuam lidos por regras, sem enviar nada para fora do servidor. Quando o histórico tem outro layout e o Gemini está configurado, `services/extracao_ia.py` envia o texto do documento ao Gemini, que devolve as disciplinas em formato estruturado (código, nome, nota, carga horária, período e situação), juntando nomes quebrados em várias linhas e ignorando cabeçalho, professores, assinaturas e rodapé. A API valida cada campo antes de salvar e a interface avisa que a leitura foi feita por IA.
+
+Antes do envio, o texto é anonimizado: nome e RA do aluno (vindos do cadastro da análise), CPF, RG, e-mails, telefones e datas completas viram marcadores como `[ALUNO]` e `[CPF]`. A anonimização é por padrões e pode não cobrir dados escritos de forma incomum; use documentos de teste ou autorizados. Se o Gemini falhar, o sistema usa a leitura simples e avisa o coordenador. Para desligar a leitura por IA, defina `AI_HISTORY_EXTRACTION=off`.
+
 ## Situação acadêmica na equivalência (RF044–RF045)
 
 A validação usa `services/situacao_academica.py`: situações explicitamente aprovadas são elegíveis; reprovações são excluídas com o motivo; situações ausentes ou não reconhecidas ficam bloqueadas e aguardam correção. A API retorna o resultado e o motivo por disciplina para a interface React. A geração e o cadastro de sugestões continuam limitados às disciplinas confirmadas e aprovadas, e a conferência de carga horária segue aplicada.
@@ -114,7 +120,7 @@ A IA é uma fonte de sugestões. A decisão acadêmica continua com o coordenado
 
 A integração usa `services/equivalencia_agent.py`, adaptador REST `GeminiAgent`, com `GEMINI_MODEL` (no Render, `gemini-2.5-flash`). Antes da chamada, a API exige histórico confirmado, disciplina de origem revisada e aprovada, carga horária suficiente, plano de origem com texto legível e conteúdo cadastrado nas disciplinas de destino. O Gemini compara ementas, tópicos, objetivos e carga horária; nome semelhante, sozinho, não é evidência.
 
-O sistema envia ao Gemini o texto dos planos de origem e os dados acadêmicos usados na comparação; o nome e o RA do aluno não são enviados. A cota gratuita pode mudar. Use somente documentos de teste autorizados.
+O sistema envia ao Gemini o texto dos planos de origem e os dados acadêmicos usados na comparação; o nome e o RA do aluno não são enviados. Na leitura de históricos de formato desconhecido, o texto do histórico também é enviado, depois de anonimizado (veja “Leitura por IA para formatos desconhecidos”). A cota gratuita pode mudar. Use somente documentos de teste autorizados.
 
 A resposta estruturada diferencia `matched`, `no_match` e `insufficient_data`, trazendo mensagem, justificativa, confiança e evidências (tópicos de origem e destino, sobreposição, carga horária e limitações). A API valida se os pares retornados estavam entre os candidatos autorizados. A interface mostra separadamente falta de dados, ausência de correspondência, falta de pares aptos, IA indisponível e falha; oferece nova tentativa quando a IA está indisponível ou falha. Sugestões começam pendentes e somente ações do coordenador aprovam ou rejeitam. Uma nova execução não apaga decisões humanas existentes.
 

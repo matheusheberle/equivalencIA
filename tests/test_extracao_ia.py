@@ -1,0 +1,115 @@
+import io
+import unittest
+from unittest import mock
+
+from docx import Document
+
+from services import extracao_historico, extracao_ia
+from services.extracao_ia import anonimizar
+
+
+def _docx(linhas):
+    documento = Document()
+    for linha in linhas:
+        documento.add_paragraph(linha)
+    saida = io.BytesIO()
+    documento.save(saida)
+    return saida.getvalue()
+
+
+HISTORICO_DESCONHECIDO = [
+    "PONTIFÍCIA UNIVERSIDADE - HISTÓRICO ESCOLAR",
+    "Nome: João Pedro de Souza Lima   RA: 2020.123.456   CPF: 123.456.789-00",
+    "Nascimento: 21/10/1996   e-mail: joao.lima@exemplo.com",
+    "Estrutura de     Estruturas     8.30   90   2021/1   Aprovado",
+    "Dados            Prof. LANGARO",
+]
+
+
+class AnonimizacaoTest(unittest.TestCase):
+    def test_remove_identificadores_do_aluno(self):
+        texto = anonimizar("\n".join(HISTORICO_DESCONHECIDO), "João Pedro de Souza Lima", "2020123456")
+        for dado in ("João", "Joao", "Pedro", "Souza", "Lima", "2020.123.456", "123.456.789-00",
+                     "21/10/1996", "joao.lima@exemplo.com"):
+            self.assertNotIn(dado, texto)
+        self.assertIn("[ALUNO]", texto)
+        self.assertIn("[RA]", texto)
+        self.assertIn("[CPF]", texto)
+
+    def test_preserva_dados_academicos(self):
+        texto = anonimizar("\n".join(HISTORICO_DESCONHECIDO), "João Pedro de Souza Lima", "2020123456")
+        for dado in ("Estruturas", "8.30", "90", "2021/1", "Aprovado"):
+            self.assertIn(dado, texto)
+
+    def test_ignora_acentos_e_maiusculas_no_nome(self):
+        self.assertEqual(anonimizar("ALUNO: JOAO LIMA", "João Lima"), "ALUNO: [ALUNO] [ALUNO]")
+
+
+class NormalizacaoTest(unittest.TestCase):
+    def test_valida_campos_devolvidos(self):
+        itens = [
+            {"codigo": None, "nome": "Estrutura de Dados", "nota": "8,3", "carga_horaria": 90,
+             "periodo": "2021/1", "situacao": "Aprovado"},
+            {"nome": "x"},
+            {"nome": "Ética", "nota": "abc", "carga_horaria": 5000, "situacao": "Ótimo"},
+            "lixo",
+        ]
+        registros = extracao_ia._normalizar(itens)
+        self.assertEqual(len(registros), 2)
+        self.assertEqual(registros[0]["nota"], "8.3")
+        self.assertEqual(registros[0]["carga_horaria"], "90")
+        self.assertIsNone(registros[1]["nota"])
+        self.assertIsNone(registros[1]["carga_horaria"])
+        self.assertIsNone(registros[1]["situacao"])
+
+
+@mock.patch.dict("os.environ", {"AI_PROVIDER": "gemini", "GEMINI_API_KEY": "teste"})
+class FluxoExtracaoTest(unittest.TestCase):
+    def test_formato_desconhecido_usa_ia_com_texto_anonimizado(self):
+        resposta = [{"nome": "Estrutura de Dados", "nota": "8.30", "carga_horaria": 90,
+                     "periodo": "2021/1", "situacao": "Aprovado", "codigo": None}]
+        with mock.patch.object(extracao_ia, "_chamar_gemini", return_value=resposta) as chamada:
+            registros, aviso = extracao_historico.extrair_disciplinas(
+                "historico.docx", _docx(HISTORICO_DESCONHECIDO),
+                nome_aluno="João Pedro de Souza Lima", ra="2020123456",
+            )
+        enviado = chamada.call_args.args[0]
+        self.assertNotIn("Souza", enviado)
+        self.assertNotIn("123.456.789-00", enviado)
+        self.assertEqual([r["nome"] for r in registros], ["Estrutura de Dados"])
+        self.assertIn("IA", aviso)
+
+    def test_falha_da_ia_volta_para_leitura_simples_com_aviso(self):
+        with mock.patch.object(extracao_ia, "_chamar_gemini", side_effect=RuntimeError("HTTP 429")):
+            registros, aviso = extracao_historico.extrair_disciplinas(
+                "historico.docx", _docx(HISTORICO_DESCONHECIDO), nome_aluno="João Lima",
+            )
+        self.assertTrue(registros)
+        self.assertIn("não respondeu", aviso)
+
+    def test_ia_sem_disciplinas_nao_cai_na_leitura_simples(self):
+        with mock.patch.object(extracao_ia, "_chamar_gemini", return_value=[]):
+            registros, aviso = extracao_historico.extrair_disciplinas(
+                "historico.docx", _docx(HISTORICO_DESCONHECIDO),
+            )
+        self.assertEqual(registros, [])
+        self.assertIn("Não consegui identificar", aviso)
+
+    def test_ia_desligada_por_variavel(self):
+        with mock.patch.dict("os.environ", {"AI_HISTORY_EXTRACTION": "off"}), \
+                mock.patch.object(extracao_ia, "_chamar_gemini") as chamada:
+            extracao_historico.extrair_disciplinas("historico.docx", _docx(HISTORICO_DESCONHECIDO))
+        chamada.assert_not_called()
+
+    def test_formato_conhecido_nao_chama_ia(self):
+        linhas = ["   1/2021   123456   ALGORITMOS          (80) H/A    APROVADO"]
+        with mock.patch.object(extracao_historico, "PdfReader") as leitor, \
+                mock.patch.object(extracao_ia, "_chamar_gemini") as chamada:
+            leitor.return_value.pages = [mock.Mock(extract_text=mock.Mock(return_value="\n".join(linhas)))]
+            registros, _ = extracao_historico.extrair_disciplinas("historico.pdf", b"%PDF")
+        chamada.assert_not_called()
+        self.assertEqual(registros[0]["codigo"], "123456")
+
+
+if __name__ == "__main__":
+    unittest.main()

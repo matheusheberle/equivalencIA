@@ -571,8 +571,15 @@ def extract_history(analysis_id: int):
     document = obter_conteudo_historico(analysis_id)
     if document is None:
         raise HTTPException(status_code=409, detail="Anexe o histórico acadêmico antes da extração.")
+    with obter_conexao() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT al.nome, al.ra FROM analise a JOIN aluno al ON al.id = a.aluno_id WHERE a.id = %s",
+            (analysis_id,),
+        )
+        student = cursor.fetchone() or (None, None)
     try:
-        disciplines, warning = extrair_disciplinas(document[1], document[2])
+        # Nome e RA servem só para anonimizar o texto antes de uma eventual leitura por IA.
+        disciplines, warning = extrair_disciplinas(document[1], document[2], nome_aluno=student[0], ra=student[1])
         salvar_extracao_historico(analysis_id, document[0], disciplines, warning)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error

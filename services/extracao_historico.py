@@ -8,6 +8,8 @@ from pathlib import PurePath
 from docx import Document
 from pypdf import PdfReader
 
+from services.extracao_ia import extrair_com_ia, ia_disponivel
+
 
 CAMPOS = ("codigo", "nome", "nota", "carga_horaria", "periodo", "situacao")
 _CODIGO = re.compile(r"^(?P<codigo>(?=[A-Z0-9._/-]*[A-Z])[A-Z0-9][A-Z0-9._/-]{2,})\b\s*(?:[-–:]\s*)?(?P<resto>.*)$", re.I)
@@ -354,7 +356,7 @@ def _interpretar_linhas_equivalencia(linhas):
     return registros
 
 
-def extrair_disciplinas(nome_arquivo, conteudo):
+def extrair_disciplinas(nome_arquivo, conteudo, nome_aluno=None, ra=None, usar_ia=True):
     extensao = PurePath(nome_arquivo or "").suffix.lower()
     try:
         if extensao == ".pdf":
@@ -376,10 +378,28 @@ def extrair_disciplinas(nome_arquivo, conteudo):
     except Exception as erro:
         raise ValueError("Não foi possível ler o documento. Verifique se o PDF/DOCX não está corrompido ou protegido.") from erro
 
+    aviso_ia = None
+    leu_com_ia = False
+    # Formatos já conhecidos são lidos por regras: é mais rápido e nada sai do servidor.
     resultados = _ler_tabelas_historico(linhas) if extensao == ".pdf" else []
     if not resultados:
         resultados = _interpretar_linhas_equivalencia(linhas) if extensao == ".pdf" else []
-    if not resultados:
+    if not resultados and usar_ia and ia_disponivel() and any(linha.strip() for linha in linhas):
+        # Formato desconhecido: a IA lê o texto anonimizado.
+        try:
+            resultados = extrair_com_ia(linhas, nome_aluno, ra)
+            leu_com_ia = True
+            aviso_ia = (
+                "Formato de histórico não reconhecido pelas regras; as disciplinas foram lidas por IA "
+                "a partir do texto anonimizado. Confira os dados antes de confirmar."
+            )
+        except Exception:
+            resultados = []
+            aviso_ia = (
+                "A leitura por IA não respondeu; foi usada a leitura automática simples, que pode "
+                "trazer linhas que não são disciplinas. Revise com atenção ou tente extrair de novo."
+            )
+    if not resultados and not leu_com_ia:
         resultados = _interpretar_linhas(linhas)
     # Preserve os dados encontrados e mantenha campos ausentes vazios para revisão.
     resultados = [
@@ -403,7 +423,7 @@ def extrair_disciplinas(nome_arquivo, conteudo):
             item["situacao"] = "Reprovado por nota"
         elif status == "A CURSAR":
             item["situacao"] = "A cursar"
-    aviso = None
+    aviso = aviso_ia if resultados else None
     if not any(linha.strip() for linha in linhas):
         aviso = "Não foi possível extrair texto. O PDF pode ser uma imagem digitalizada; os dados não foram inferidos."
     elif not resultados:
