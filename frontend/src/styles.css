@@ -154,3 +154,41 @@ html[data-theme="dark"] .academic-result-blocked { color: #f0c878; background: #
 .ai-running strong { display: inline-flex; align-items: center; gap: 6px; }
 .ai-result-banner .button { margin-top: 8px; align-self: flex-start; }
 html[data-theme="dark"] .ai-running { background: #1b2540; border-color: #34477a; }
+
+/* Tabela de disciplinas extraídas */
+.extract-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:18px 0 10px}
+.extract-head>div{display:flex;flex-direction:column;gap:3px}
+.extract-head strong{font-size:14px;color:#263144}
+.extract-head span{font-size:12px;color:var(--muted)}
+.tag-warn{color:#93671e;background:#fff4e0}
+.extract-stats{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.extract-stats>div,.extract-stats>button{display:flex;align-items:baseline;gap:6px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:#fff;font:inherit;text-align:left}
+.extract-stats strong{font-size:16px;color:#263144}
+.extract-stats span{font-size:11px;color:var(--muted)}
+.extract-stats .stat-ok strong{color:#287959}
+.extract-stats .stat-excluded strong{color:#b4483c}
+.extract-stats .stat-attention{cursor:pointer}
+.extract-stats .stat-attention strong{color:#a7741f}
+.extract-stats .stat-attention:disabled{cursor:default;opacity:.65}
+.extract-stats .stat-attention.active{border-color:#e2b866;background:#fff8ea}
+.extract-table{table-layout:fixed;white-space:normal}
+.extract-table .col-name{width:38%}
+.extract-table .col-code{width:10%}
+.extract-table .col-num{width:8%}
+.extract-table .col-period{width:10%}
+.extract-table .col-status{width:13%}
+.extract-table .col-result{width:15%}
+.extract-table td{height:auto;padding:4px 6px;vertical-align:middle}
+.extract-table input{min-width:0;text-overflow:ellipsis}
+.extract-table tbody tr:nth-child(even){background:#fbfcfd}
+.extract-table tr.row-attention td:first-child{box-shadow:inset 3px 0 0 #e2a944}
+.extract-table .eligibility-cell{min-width:0}
+.extract-table .eligibility-cell small{font-size:11px}
+.extract-note{font-size:11px;color:var(--muted);margin:8px 2px 0}
+.extract-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:8px;background:#fafbfd}
+.extract-actions span{font-size:12px;color:#5d6a7d}
+html[data-theme="dark"] .extract-stats>div,html[data-theme="dark"] .extract-stats>button,html[data-theme="dark"] .extract-actions{background:#1c2734;border-color:var(--line)}
+html[data-theme="dark"] .extract-head strong,html[data-theme="dark"] .extract-stats strong{color:var(--ink)}
+html[data-theme="dark"] .extract-table tbody tr:nth-child(even){background:#18212c}
+html[data-theme="dark"] .extract-stats .stat-attention.active{background:#3a2f1b}
+@media(max-width:720px){.extract-actions{flex-direction:column;align-items:stretch}.extract-table{min-width:720px}}

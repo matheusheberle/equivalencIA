@@ -386,19 +386,61 @@ function AnalysisPanel({ analysis, busy, onExtract, onAnalyze, onReview }) {
     ));
   };
   if (!analysis) return <div className="empty-stage"><FileText size={22} /><strong>Solicitação ainda não carregada</strong><span>Volte e conclua o cadastro do aluno e dos documentos.</span></div>;
-  const rows = analysis.extraction?.rows || [];
   return <div className="analysis-stage">
     <div className="stage-summary"><span className="summary-icon"><FileText size={18} /></span><div><strong>Histórico acadêmico</strong><small>{analysis.history_name || "Documento anexado"}</small></div><span className="tag tag-ready"><CheckCircle2 size={13} /> Recebido</span></div>
       {!analysis.extraction ? <div className="ai-prep"><div className="ai-orb"><Sparkles size={21} /></div><h3>Pronto para analisar o histórico</h3><p>O sistema primeiro lê os dados estruturados. Depois, o agente compara as ementas e cargas horárias com as disciplinas da matriz de destino.</p><button className="button button-primary" onClick={onExtract} disabled={busy}>{busy ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={16} />} Ler histórico</button><div className="ai-contract"><span className="contract-dot" /> {busy ? "Lendo o histórico · formatos novos são lidos por IA e podem levar até 2 minutos" : "Formatos conhecidos são lidos na hora; os demais, por IA"}</div></div> : <>
       {analysis.extraction.warning && <div className="inline-warning">{analysis.extraction.warning}</div>}
-      <div className="table-heading"><div><strong>Disciplinas identificadas</strong><span>{rows.length} itens · revise antes de confirmar</span></div><span className="tag tag-neutral">Leitura de documento</span></div>
-      <div className="editable-table-wrap"><table className="editable-table"><thead><tr><th>DISCIPLINA</th><th>CÓDIGO</th><th>NOTA</th><th>CARGA HORÁRIA</th><th>PERÍODO</th><th>SITUAÇÃO</th><th>APROVEITAMENTO</th></tr></thead><tbody>{edited.map((r, i) => <tr key={r.id || i}><td><input aria-label="Nome da disciplina" placeholder="Não identificado" value={r.name || ""} onChange={(e) => updateEditedRow(i, { name: e.target.value })} /></td><td><input aria-label="Código da disciplina" placeholder="Não identificado" value={r.code || ""} onChange={(e) => updateEditedRow(i, { code: e.target.value })} /></td><td><input aria-label="Nota" placeholder="Não identificada" value={r.grade || ""} onChange={(e) => updateEditedRow(i, { grade: e.target.value })} /></td><td><input aria-label="Carga horária" placeholder="Não identificada" value={r.hours || ""} onChange={(e) => updateEditedRow(i, { hours: e.target.value })} /></td><td><input aria-label="Período" placeholder="Não identificado" value={r.period || ""} onChange={(e) => updateEditedRow(i, { period: e.target.value })} /></td><td><input aria-label="Situação acadêmica" placeholder="Não identificada" value={r.status || ""} onChange={(e) => updateEditedRow(i, { status: e.target.value, academic_result: "Pendente", academic_reason: "Confirme os dados para atualizar a validação da situação." })} /></td><td className="eligibility-cell"><strong className={"academic-result " + (r.academic_result === "Excluída" ? "academic-result-excluded" : r.academic_result === "Elegível" ? "academic-result-eligible" : "academic-result-blocked")}>{r.academic_result || "Pendente"}</strong><small>{r.academic_reason || "Confirme os dados para validar a situação."}</small></td></tr>)}</tbody></table></div>
-      <button className="button button-secondary save-review" onClick={() => onReview(edited)} disabled={!rows.length || busy}>{busy ? <LoaderCircle className="spin" size={15} /> : <Check size={15} />} Confirmar dados extraídos</button>
+      <ExtractedTable rows={edited} confirmed={analysis.extraction.confirmed} dirty={dirty} busy={busy} onChange={updateEditedRow} onConfirm={() => onReview(edited)} />
       <WorkloadComparisonPanel analysis={analysis} />
       {analysis.ai_result?.status === "error" && <div className="ai-error-note" role="status"><strong>Última tentativa não concluída</strong><span>{analysis.ai_result.message}</span></div>}
       <div className="ai-next"><div><Sparkles size={17} /><span><strong>Sugestões de equivalência por IA</strong><small>O agente poderá comparar ementas, conteúdos e carga horária.</small></span></div><button className="button button-primary" onClick={onAnalyze} disabled={!analysis.extraction.confirmed || dirty || busy} title={dirty ? "Salve e confirme suas alterações antes da análise" : !analysis.extraction.confirmed ? "Confirme os dados extraídos para continuar" : ""}>{analysis.ai_result?.status === "error" ? "Tentar novamente" : "Solicitar análise"} <ArrowRight size={15} /></button></div>
     </>}
     </div>;
+}
+function ExtractedTable({ rows, confirmed, dirty, busy, onChange, onConfirm }) {
+  const [onlyAttention, setOnlyAttention] = useState(false);
+  const hasCode = rows.some((r) => (r.code || "").trim());
+  const eligible = rows.filter((r) => r.academic_result === "Elegível").length;
+  const excluded = rows.filter((r) => r.academic_result === "Excluída").length;
+  const attention = rows.length - eligible;
+  const totalHours = rows.reduce((sum, r) => sum + (parseInt(r.hours, 10) || 0), 0);
+  const visible = rows.map((r, i) => [r, i]).filter(([r]) => !onlyAttention || r.academic_result !== "Elegível");
+  const resultClass = (r) => r.academic_result === "Excluída" ? "academic-result-excluded" : r.academic_result === "Elegível" ? "academic-result-eligible" : "academic-result-blocked";
+  const field = (r, i, key, label, placeholder, extra = {}) => <input aria-label={label} placeholder={placeholder} value={r[key] || ""} title={r[key] || ""} onChange={(e) => onChange(i, { [key]: e.target.value, ...extra })} />;
+  return <>
+    <div className="extract-head">
+      <div><strong>Disciplinas identificadas</strong><span>Clique em qualquer campo para corrigir antes de confirmar.</span></div>
+      {confirmed && !dirty ? <span className="tag tag-ready"><CheckCircle2 size={13} /> Dados confirmados</span> : dirty ? <span className="tag tag-warn">Alterações não confirmadas</span> : null}
+    </div>
+    <div className="extract-stats">
+      <div><strong>{rows.length}</strong><span>disciplinas</span></div>
+      <div className="stat-ok"><strong>{eligible}</strong><span>elegíveis</span></div>
+      <button type="button" className={"stat-attention" + (onlyAttention ? " active" : "")} onClick={() => setOnlyAttention((v) => !v)} disabled={!attention && !onlyAttention} title="Mostrar só as que precisam de atenção">
+        <strong>{attention}</strong><span>{onlyAttention ? "mostrando só estas (ver todas)" : "não elegíveis (filtrar)"}</span>
+      </button>
+      {excluded > 0 && <div className="stat-excluded"><strong>{excluded}</strong><span>delas por reprovação</span></div>}
+      <div><strong>{totalHours.toLocaleString("pt-BR")} h</strong><span>carga somada</span></div>
+    </div>
+    <div className="editable-table-wrap"><table className="editable-table extract-table">
+      <colgroup><col className="col-name" />{hasCode && <col className="col-code" />}<col className="col-num" /><col className="col-num" /><col className="col-period" /><col className="col-status" /><col className="col-result" /></colgroup>
+      <thead><tr><th>DISCIPLINA</th>{hasCode && <th>CÓDIGO</th>}<th>NOTA</th><th>C.H.</th><th>PERÍODO</th><th>SITUAÇÃO</th><th>APROVEITAMENTO</th></tr></thead>
+      <tbody>{visible.map(([r, i]) => <tr key={r.id || i} className={r.academic_result === "Elegível" ? "" : "row-attention"}>
+        <td>{field(r, i, "name", "Nome da disciplina", "Não identificado")}</td>
+        {hasCode && <td>{field(r, i, "code", "Código da disciplina", "—")}</td>}
+        <td>{field(r, i, "grade", "Nota", "—")}</td>
+        <td>{field(r, i, "hours", "Carga horária", "—")}</td>
+        <td>{field(r, i, "period", "Período", "—")}</td>
+        <td>{field(r, i, "status", "Situação acadêmica", "Não identificada", { academic_result: "Pendente", academic_reason: "Confirme os dados para atualizar a validação da situação." })}</td>
+        <td className="eligibility-cell" title={r.academic_reason || ""}><strong className={"academic-result " + resultClass(r)}>{r.academic_result || "Pendente"}</strong>{r.academic_result !== "Elegível" && <small>{r.academic_reason || "Confirme os dados para validar a situação."}</small>}</td>
+      </tr>)}
+      {!visible.length && <tr><td colSpan={hasCode ? 7 : 6} className="table-empty">Nenhuma disciplina precisa de atenção.</td></tr>}</tbody>
+    </table></div>
+    {!hasCode && <p className="extract-note">A coluna Código está oculta porque o histórico não traz códigos de disciplina.</p>}
+    <div className="extract-actions">
+      <span>{dirty ? "Você alterou dados: confirme para revalidar a situação de cada disciplina." : confirmed ? "Dados confirmados. Você ainda pode corrigir e confirmar de novo." : "Confira as disciplinas e confirme para liberar a análise por IA."}</span>
+      <button className="button button-primary" onClick={onConfirm} disabled={!rows.length || busy}>{busy ? <LoaderCircle className="spin" size={15} /> : <Check size={15} />} {confirmed && !dirty ? "Confirmar novamente" : `Confirmar ${rows.length} disciplinas`}</button>
+    </div>
+  </>;
 }
 function WorkloadComparisonPanel({ analysis }) {
   const [options, setOptions] = useState({ sources: [], targets: [] });
