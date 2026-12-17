@@ -136,8 +136,9 @@ class GeminiAgent:
             },
         }
         # Mesmas novas tentativas da leitura do histórico (HTTP 429/5xx e modelo de reserva);
-        # aqui o modelo pode raciocinar normalmente, então não enviamos thinkingConfig.
-        result = _enviar_com_tentativas(self.api_key, self.model_name, body, niveis=(None,))
+        # Raciocínio "baixo": comparar ementas pede algum raciocínio, mas o padrão dos modelos
+        # Gemini 3 passava de 4 minutos por lote. Se o modelo recusar o parâmetro, segue sem ele.
+        result = _enviar_com_tentativas(self.api_key, self.model_name, body, niveis=("low", None))
         parts = result.get("candidates", [{}])[0].get("content", {}).get("parts", [])
         text = next((part.get("text") for part in parts if part.get("text")), None)
         if not text:

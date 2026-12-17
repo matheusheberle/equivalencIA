@@ -141,6 +141,16 @@ class ChamadaGeminiTest(unittest.TestCase):
         self.assertEqual(modelos, ["principal"] * 3 + ["gemini-3.5-flash-lite"])
         self.assertEqual([c.args[0] for c in dormir.call_args_list], [3, 8])
 
+    @mock.patch.dict("os.environ", {"GEMINI_API_KEY": "teste", "GEMINI_MODEL": "principal"})
+    def test_tempo_esgotado_vai_direto_ao_modelo_reserva(self):
+        ok = {"candidates": [{"content": {"parts": [{"text": json.dumps({"disciplinas": []})}]}}]}
+        with mock.patch("urllib.request.urlopen", side_effect=[TimeoutError(), self._resposta(ok)]) as abrir, \
+                mock.patch("time.sleep") as dormir:
+            self.assertEqual(extracao_ia._chamar_gemini("texto"), [])
+        modelos = [c.args[0].full_url.split("/models/")[1].split(":")[0] for c in abrir.call_args_list]
+        self.assertEqual(modelos, ["principal", "gemini-3.5-flash-lite"])
+        dormir.assert_not_called()
+
     @mock.patch.dict("os.environ", {"GEMINI_API_KEY": "teste"})
     def test_sobrecarga_persistente_explica_o_motivo(self):
         e503 = lambda *a, **k: (_ for _ in ()).throw(urllib.error.HTTPError("url", 503, "busy", {}, None))

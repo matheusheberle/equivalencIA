@@ -46,6 +46,7 @@ def _sugere_primeiro_par(contexto):
 SEM_CORRESPONDENCIA = {"status": "no_match", "message": "nada", "suggestions": []}
 
 
+@mock.patch.object(main, "AI_BATCH_PAUSE", 0)
 @mock.patch.object(main, "AI_BATCH_SIZE", 6)
 class LotesTest(unittest.TestCase):
     def test_divide_disciplinas_de_origem_em_lotes(self):
@@ -79,6 +80,13 @@ class LotesTest(unittest.TestCase):
             main._run_ai_batches(1, agente, _contexto([1], [100]), "gemini", "m")
         salvar.assert_not_called()
 
+    def test_pausa_entre_lotes(self):
+        agente = AgenteFalso([SEM_CORRESPONDENCIA] * 3)
+        with mock.patch.object(main, "_save_suggestions"), mock.patch.object(main, "AI_BATCH_PAUSE", 6), \
+                mock.patch.object(main.time, "sleep") as dormir:
+            main._run_ai_batches(1, agente, _contexto(range(1, 15), [100]), "gemini", "m")
+        self.assertEqual([c.args[0] for c in dormir.call_args_list], [6, 6])
+
     def test_sem_correspondencias(self):
         agente = AgenteFalso([SEM_CORRESPONDENCIA])
         with mock.patch.object(main, "_save_suggestions"):
@@ -98,7 +106,7 @@ class PayloadTest(unittest.TestCase):
         self.assertEqual(len(payload["target_disciplines"]), 40)
         self.assertEqual(len(payload["source_disciplines"]), 6)
         self.assertEqual(len(payload["eligible_pairs_source_id_target_id"]), 240)
-        self.assertEqual(enviar.call_args.kwargs["niveis"], (None,))
+        self.assertEqual(enviar.call_args.kwargs["niveis"], ("low", None))
         tamanho = len(corpo["contents"][0]["parts"][0]["text"])
         ementa = len(contexto["candidates"][0]["target"]["syllabus"])
         self.assertLess(tamanho, ementa * 60)  # antes: uma cópia por par (240 cópias)

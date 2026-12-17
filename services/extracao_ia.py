@@ -80,6 +80,10 @@ class _ErroTransitorio(RuntimeError):
     pass
 
 
+class _TempoEsgotado(_ErroTransitorio):
+    """O modelo não respondeu a tempo: não repete no mesmo modelo, passa ao de reserva."""
+
+
 def _post(chave, modelo, corpo, niveis=("minimal", "low", None)):
     """Uma chamada a um modelo, com recuo no nível de raciocínio se ele for recusado."""
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent?key={chave}"
@@ -106,8 +110,12 @@ def _post(chave, modelo, corpo, niveis=("minimal", "low", None)):
             if erro.code in _TRANSITORIOS:
                 raise _ErroTransitorio(f"Gemini retornou HTTP {erro.code}") from None
             raise RuntimeError(f"Gemini retornou HTTP {erro.code}") from None
-        except (urllib.error.URLError, TimeoutError) as erro:
-            raise RuntimeError("Gemini não respondeu a tempo") from erro
+        except TimeoutError as erro:
+            raise _TempoEsgotado("Gemini não respondeu a tempo") from erro
+        except urllib.error.URLError as erro:
+            if isinstance(erro.reason, TimeoutError):
+                raise _TempoEsgotado("Gemini não respondeu a tempo") from erro
+            raise RuntimeError("Gemini não respondeu (falha de conexão)") from erro
     raise RuntimeError("Gemini recusou a requisição (HTTP 400)")
 
 
@@ -124,6 +132,10 @@ def _enviar_com_tentativas(chave, modelo, corpo, niveis=("minimal", "low", None)
                 time.sleep(pausa)
             try:
                 return _post(chave, nome, corpo, niveis)
+            except _TempoEsgotado as erro:
+                ultimo = erro
+                _log.warning("Gemini %s não respondeu a tempo; tentando o modelo de reserva", nome)
+                break
             except _ErroTransitorio as erro:
                 ultimo = erro
                 _log.warning("Gemini %s indisponível (%s); tentando de novo", nome, erro)

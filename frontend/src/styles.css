@@ -149,3 +149,8 @@ html[data-theme="dark"] .academic-result-blocked { color: #f0c878; background: #
 :root[data-theme="dark"] .ai-error-note{background:#321d1d;border-color:#65403b;color:#efaaa0}
 :root[data-theme="dark"] .ai-error-note strong{color:#f2c1ba}
 :root[data-theme="dark"] .ai-error-note span{color:#e0a8a0}
+
+.ai-running { border-color: #b9c8f5; background: #eef3ff; }
+.ai-running strong { display: inline-flex; align-items: center; gap: 6px; }
+.ai-result-banner .button { margin-top: 8px; align-self: flex-start; }
+html[data-theme="dark"] .ai-running { background: #1b2540; border-color: #34477a; }

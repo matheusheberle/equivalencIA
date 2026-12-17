@@ -641,6 +641,8 @@ def _normalize_agent_result(output, context):
 
 
 AI_BATCH_SIZE = int(os.getenv("AI_BATCH_SIZE", "6"))
+# Pausa entre lotes para respeitar o limite por minuto do plano gratuito do Gemini.
+AI_BATCH_PAUSE = float(os.getenv("AI_BATCH_PAUSE", "6"))
 
 
 def _run_ai_batches(analysis_id, agent, context, provider, model):
@@ -651,7 +653,9 @@ def _run_ai_batches(analysis_id, agent, context, provider, model):
     source_ids = list(dict.fromkeys(c["source"]["id"] for c in context["candidates"]))
     batches = [source_ids[i:i + AI_BATCH_SIZE] for i in range(0, len(source_ids), AI_BATCH_SIZE)]
     total, statuses, failures, last_error = 0, [], 0, None
-    for batch in batches:
+    for index, batch in enumerate(batches):
+        if index and AI_BATCH_PAUSE > 0:
+            time.sleep(AI_BATCH_PAUSE)
         wanted = set(batch)
         sub_context = {**context, "candidates": [c for c in context["candidates"] if c["source"]["id"] in wanted]}
         try:

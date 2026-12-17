@@ -35,6 +35,7 @@ function LoginPage({ onLogin }) {
   const [password, setPassword] = useState("");
   const [unitId, setUnitId] = useState("");
   const [busy, setBusy] = useState(false);
+  const [aiRunning, setAiRunning] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => { getUnits().then((items) => { setUnits(items); if (items.length) setUnitId(String(items[0].id)); }).catch((e) => setError(e.message)); }, []);
   async function submit(event) {
@@ -202,7 +203,7 @@ function App() {
     finally { setBusy(false); }
   }
   async function runAi() {
-    setBusy(true); setError(""); setNotice("");
+    setBusy(true); setAiRunning(true); setError(""); setNotice("");
     try {
       const result = await requestAiAnalysis(activeId);
       setAnalysis((a) => ({ ...a, suggestions: result.suggestions, ai_result: result.ai_result || null, ai_analysis_done: true }));
@@ -212,7 +213,7 @@ function App() {
       setError(e.message);
       try { setAnalysis(await getAnalysis(activeId)); } catch { /* mantém o erro original visível */ }
     }
-    finally { setBusy(false); }
+    finally { setBusy(false); setAiRunning(false); }
   }
   async function saveDecision(suggestionId, decision) {
     try {
@@ -304,7 +305,7 @@ function App() {
                 {step === 2 && <div className="field-grid"><label className="field">Curso de referência<select value={form.target_course_id} onChange={(e) => { change("target_course_id", e.target.value); change("target_matrix_id", ""); }}><option value="">Selecione o curso</option>{courses.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.code}</option>)}</select></label><label className="field">Matriz curricular<select value={form.target_matrix_id} onChange={(e) => change("target_matrix_id", e.target.value)} disabled={!matrices.length}><option value="">Selecione a matriz</option>{matrices.map((m) => <option key={m.id} value={m.id}>{m.code}</option>)}</select></label><label className="field">Período de ingresso<input value={form.term} onChange={(e) => change("term", e.target.value)} placeholder="Ex.: 1/2027" /></label><div className="inline-note full"><GraduationCap size={17} /><span>O curso escolhido identifica a unidade acadêmica; a IA pesquisará as disciplinas de todos os cursos e matrizes dessa unidade. O coordenador decide o que se aplica à transferência.</span></div></div>}
                   {step === 3 && <div className="upload-stack"><FileDrop title="Histórico acadêmico" hint="Obrigatório · PDF ou DOCX · até 20 MB" file={form.history} onFile={(file) => change("history", file)} onRemove={() => change("history", null)} /><FileDrop title="Ementas ou planos de ensino da origem" hint="Envie os arquivos com nome da disciplina, ementa/conteúdo e carga horária para uma comparação mais confiável · PDF ou DOCX" multiple files={form.plans} onFiles={(files) => change("plans", files)} onRemove={(index) => change("plans", form.plans.filter((_, i) => i !== index))} /></div>}
                 {step === 4 && <AnalysisPanel analysis={analysis} busy={busy} onExtract={runExtraction} onAnalyze={runAi} onReview={async (rows) => { try { const value = await saveHistoryReview(activeId, rows, true); setAnalysis(value); setNotice("Dados do histórico confirmados pelo coordenador."); } catch (e) { setError(e.message); } }} />}
-                {step === 5 && <ReviewPanel analysis={analysis} busy={busy} onRetryAi={runAi} onDecision={saveDecision} onManual={async (data) => { try { setAnalysis(await addManualSuggestion(activeId, data)); setNotice("Correspondência manual adicionada à fila de revisão."); } catch (e) { setError(e.message); } }} />}
+                {step === 5 && <ReviewPanel analysis={analysis} busy={busy} aiRunning={aiRunning} onRetryAi={runAi} onDecision={saveDecision} onManual={async (data) => { try { setAnalysis(await addManualSuggestion(activeId, data)); setNotice("Correspondência manual adicionada à fila de revisão."); } catch (e) { setError(e.message); } }} />}
                 {step === 6 && <ReportPreview analysis={analysis} note={coordinatorNote} setNote={setCoordinatorNote} busy={busy} onDownload={makeReport} />}
                 <div className="form-footer"><button className="button button-quiet" onClick={() => step === 0 ? setScreen("home") : setStep(step - 1)}><ArrowLeft size={16} /> Voltar</button>
                   {step < 4 && <button className="button button-primary" onClick={continueStep} disabled={busy}>{busy ? <LoaderCircle className="spin" size={16} /> : null}{step === 3 ? "Registrar e continuar" : "Continuar"}<ArrowRight size={16} /></button>}
@@ -471,7 +472,7 @@ function WorkloadComparisonPanel({ analysis }) {
   </section>;
 }
 
-function ReviewPanel({ analysis, busy, onRetryAi, onDecision, onManual }) {
+function ReviewPanel({ analysis, busy, aiRunning, onRetryAi, onDecision, onManual }) {
   const suggestions = analysis?.suggestions || [];
   const result = analysis?.ai_result;
   const emptyState = {
@@ -482,12 +483,18 @@ function ReviewPanel({ analysis, busy, onRetryAi, onDecision, onManual }) {
     error: ["Falha na análise por IA", result?.message || "Tente novamente."],
   }[result?.status] || ["Nenhuma sugestão automática", "Não há resultado salvo para esta análise. Você pode registrar a correspondência manualmente."];
 
+  const incomplete = /não foram concluídos/.test(result?.message || "");
   return <div className="review-stage">
-    {result && suggestions.length > 0 && <div className={"ai-result-banner ai-result-" + result.status}>
+    {aiRunning && <div className="ai-result-banner ai-running" role="status">
+      <strong><LoaderCircle className="spin" size={14} /> A IA está comparando as disciplinas</strong>
+      <span>A comparação é feita em lotes e pode levar alguns minutos. As novas sugestões aparecem aqui ao terminar; mantenha esta página aberta.</span>
+    </div>}
+    {!aiRunning && result && suggestions.length > 0 && <div className={"ai-result-banner ai-result-" + result.status}>
       <strong>Última análise: {result.status === "matched" ? "sugestões encontradas" : emptyState[0]}</strong>
       <span>{result.message}</span>
+      {incomplete && <button className="button button-secondary" onClick={onRetryAi} disabled={busy}>Completar análise</button>}
     </div>}
-    {!suggestions.length && <div className={"empty-stage ai-empty ai-result-" + (result?.status || "none")}>
+    {!aiRunning && !suggestions.length && <div className={"empty-stage ai-empty ai-result-" + (result?.status || "none")}>
       <Sparkles size={22} /><strong>{emptyState[0]}</strong><span>{emptyState[1]}</span>
       {(result?.status === "unavailable" || result?.status === "error") && <button className="button button-secondary" onClick={onRetryAi} disabled={busy}>{busy ? <LoaderCircle className="spin" size={15} /> : null} Tentar novamente</button>}
     </div>}
