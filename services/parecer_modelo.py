@@ -18,7 +18,7 @@ from docx import Document
 PASTA_MODELOS = os.getenv("REPORT_TEMPLATES_DIR", "documents/modelos")
 
 COL_ANO, COL_COD_ORIGEM, COL_DISC_ORIGEM, COL_NOTA_ORIGEM, COL_CH_ORIGEM = 1, 2, 3, 4, 5
-COL_COD_UNIPAR, COL_DISC_UNIPAR, COL_NOTA_UNIPAR = 6, 7, 11
+COL_COD_UNIPAR, COL_DISC_UNIPAR = 6, 7  # a coluna NOTA da UNIPAR (11) fica em branco
 
 _PERIODO = re.compile(r"^(\d+)\s*\.?\s*[ºªa°]?\s*Per[ií]odo", re.I)
 _ROTULO_SITUACAO = re.compile(r"^(CURSANDO|A CURSAR)\b", re.I)
@@ -72,6 +72,16 @@ def _somar_semestres(ingresso, n):
         return ""
     indice = int(m.group(2)) * 2 + int(m.group(1)) - 1 + n
     return f"{indice % 2 + 1}/{indice // 2}"
+
+
+def _situacao_periodo(dados, periodo):
+    """Como no formulário da coordenação: períodos anteriores ao de entrada ficam
+    "A CURSAR"; o de entrada fica "CURSANDO <ingresso>"; os seguintes, "A CURSAR <semestre>"."""
+    atual = dados.periodo_atual or 1
+    if periodo < atual:
+        return "A CURSAR"
+    termo = _somar_semestres(dados.ingresso, periodo - atual)
+    return f"{'CURSANDO' if periodo == atual else 'A CURSAR'} {termo}".strip()
 
 
 def _definir_texto(celula, texto):
@@ -148,7 +158,7 @@ def _preencher_cabecalho(documento, dados):
     valores_ingresso = {
         "SEMESTRE/ANO": dados.ingresso,
         "CODIGO CURSO": dados.curso_codigo,
-        "MATRIZ": (dados.matriz or "").split("/")[0],
+        "MATRIZ": dados.matriz or "",
         "PERIODO SERIE": str(dados.periodo_atual),
         "PRAZO MAXIMO PARA CONCLUSAO": prazo,
     }
@@ -221,12 +231,8 @@ def _preencher_equivalencias(documento, dados):
                 _definir_texto(celulas[COL_DISC_ORIGEM], juntar("origem_nome"))
                 _definir_texto(celulas[COL_NOTA_ORIGEM], juntar("nota"))
                 _definir_texto(celulas[COL_CH_ORIGEM], juntar("carga"))
-                if COL_NOTA_UNIPAR in celulas:
-                    _definir_texto(celulas[COL_NOTA_UNIPAR], juntar("nota"))
             elif COL_DISC_ORIGEM in celulas and _ROTULO_SITUACAO.match(celulas[COL_DISC_ORIGEM].text.strip()):
-                termo = _somar_semestres(dados.ingresso, periodo - 1)
-                rotulo = "CURSANDO" if periodo == dados.periodo_atual else "A CURSAR"
-                _definir_texto(celulas[COL_DISC_ORIGEM], f"{rotulo} {termo}".strip())
+                _definir_texto(celulas[COL_DISC_ORIGEM], _situacao_periodo(dados, periodo))
     return [eq for eq in dados.equivalencias if id(eq) not in usados]
 
 

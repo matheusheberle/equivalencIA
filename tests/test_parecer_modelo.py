@@ -59,7 +59,30 @@ class PreenchimentoTest(unittest.TestCase):
                          "PUCPR", "CURSANDO 2/2026", "A CURSAR 1/2027", "2/2032"):
             self.assertIn(esperado, texto)
         self.assertNotIn("CURSANDO 1/2025", texto)
+        self.assertEqual(texto.count("9.13"), 1)  # nota só do lado da origem
         self.assertIn("sem linha correspondente", texto)
+
+
+class PeriodoDeEntradaTest(unittest.TestCase):
+    def test_aluno_que_entra_no_terceiro_periodo(self):
+        from services.parecer_modelo import _situacao_periodo
+        dados = DadosParecer(nome="x", ingresso="1/2026", periodo_atual=3)
+        self.assertEqual(_situacao_periodo(dados, 1), "A CURSAR")
+        self.assertEqual(_situacao_periodo(dados, 3), "CURSANDO 1/2026")
+        self.assertEqual(_situacao_periodo(dados, 4), "A CURSAR 2/2026")
+        self.assertEqual(_situacao_periodo(dados, 5), "A CURSAR 1/2027")
+
+
+@unittest.skipUnless(os.path.isfile(os.path.join("documents", "modelos", "61385.docx")), "modelo de ADS ausente")
+class ModeloAdsTest(PreenchimentoTest):
+    def test_preenche_modelo_de_ads(self):
+        dados = DadosParecer(nome="Aluno Teste", ra="999", ingresso="1/2026", curso_codigo="61385", matriz="2024/1",
+                             equivalencias=[Equivalencia("615260", "DESIGN FRONT END", "IHC", "", "2025/1", "8", "40")])
+        documento, sobras = preencher_modelo(os.path.join("documents", "modelos", "61385.docx"), dados)
+        texto = self._texto(documento)
+        self.assertEqual(sobras, [])
+        for esperado in ("Aluno Teste", "IHC", "CURSANDO 1/2026", "A CURSAR 2/2026", "2/2029", "2024/1"):
+            self.assertIn(esperado, texto)
 
 
 if __name__ == "__main__":
