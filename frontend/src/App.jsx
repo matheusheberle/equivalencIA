@@ -531,11 +531,13 @@ function ReviewPanel({ analysis, busy, aiRunning, onRetryAi, onDecision, onManua
   }[result?.status] || ["Nenhuma sugestão automática", "Não há resultado salvo para esta análise. Você pode registrar a correspondência manualmente."];
 
   const incomplete = /não foram concluídos/.test(result?.message || "");
+  const classified = classifySuggestions(suggestions);
+  const multiTarget = new Set(suggestions.map((x) => x.target_course + x.target_matrix)).size > 1;
   const [coverage, setCoverage] = useState(null);
   const analysisId = analysis?.id;
   useEffect(() => { if (analysisId) getPlanCoverage(analysisId).then(setCoverage).catch(() => setCoverage(null)); }, [analysisId]);
   return <div className="review-stage">
-    {coverage && coverage.missing.length > 0 && <div className="inline-warning plan-coverage">
+    {coverage?.missing?.length > 0 && <div className="inline-warning plan-coverage">
       <strong>{coverage.plans ? `O plano de ensino enviado não traz ${coverage.missing.length} de ${coverage.approved} disciplinas aprovadas` : "Nenhum plano de ensino da origem foi enviado"}</strong>
       <span>Sem a ementa da origem, a IA não sugere equivalência para elas. Envie os planos que faltam ou registre a correspondência manualmente abaixo.</span>
       <details><summary>Ver disciplinas</summary><ul>{coverage.missing.map((n) => <li key={n}>{n}</li>)}</ul></details>
@@ -553,8 +555,15 @@ function ReviewPanel({ analysis, busy, aiRunning, onRetryAi, onDecision, onManua
       <Sparkles size={22} /><strong>{emptyState[0]}</strong><span>{emptyState[1]}</span>
       {(result?.status === "unavailable" || result?.status === "error") && <button className="button button-secondary" onClick={onRetryAi} disabled={busy}>{busy ? <LoaderCircle className="spin" size={15} /> : null} Tentar novamente</button>}
     </div>}
-    {suggestions.length > 0 && <ReviewSummary suggestions={suggestions} busy={busy} onDecision={onDecision} />}
-    {suggestions.map((s) => <SuggestionCard key={s.id} s={s} showTarget={new Set(suggestions.map((x) => x.target_course + x.target_matrix)).size > 1} onDecision={onDecision} />)}
+    {suggestions.length > 0 && <ReviewSummary suggestions={suggestions} classified={classified} busy={busy} onDecision={onDecision} />}
+    {[["Recomendadas", "Confiança de 90% ou mais, sem repetição e com carga horária suficiente.", true], ["Conferir", "Veja o motivo em cada card antes de decidir.", false]].map(([title, hint, rec]) => {
+      const group = classified.filter((c) => c.recommended === rec);
+      if (!group.length) return null;
+      return <section key={title} className={"review-group " + (rec ? "group-recommended" : "group-check")}>
+        <div className="review-group-head"><strong>{title} <span>{group.length}</span></strong><small>{hint}</small></div>
+        {group.map(({ s, reasons }) => <SuggestionCard key={s.id} s={s} reasons={reasons} showTarget={multiTarget} onDecision={onDecision} />)}
+      </section>;
+    })}
     {!aiRunning && <UnmatchedSources reviews={analysis?.source_reviews || []} />}
     <ManualSuggestionForm analysisId={analysis?.id} onSubmit={onManual} />
   </div>;
@@ -579,15 +588,42 @@ function UnmatchedSources({ reviews }) {
 
 const EVIDENCE_FIELDS = [["overlap", "Pontos em comum"], ["source_topics", "Conteúdo de origem"], ["target_topics", "Conteúdo de destino"], ["workload", "Carga horária"], ["limitations", "Limitações dos dados"]];
 
-function ReviewSummary({ suggestions, busy, onDecision }) {
+const RECOMMENDED_MIN_CONFIDENCE = 0.9;
+
+// Recomendada: confiança >= 90%, sem origem/destino repetidos em outra sugestão não recusada
+// e sem tolerância de carga horária. O resto vai para "Conferir", com o motivo.
+function classifySuggestions(suggestions) {
+  const active = suggestions.filter((s) => s.decision !== "rejected");
+  const bySource = {}, byTarget = {};
+  for (const s of active) {
+    (bySource[s.source_id] ||= []).push(s);
+    (byTarget[s.target_id] ||= []).push(s);
+  }
+  return suggestions.map((s) => {
+    const reasons = [];
+    if (s.provider === "manual") return { s, reasons, recommended: true };
+    if (s.confidence == null || s.confidence < RECOMMENDED_MIN_CONFIDENCE) reasons.push(`Confiança de ${s.confidence == null ? "—" : Math.round(s.confidence * 100) + "%"}, abaixo de 90%`);
+    if (s.decision !== "rejected") {
+      const sameSource = (bySource[s.source_id] || []).filter((x) => x.id !== s.id);
+      const sameTarget = (byTarget[s.target_id] || []).filter((x) => x.id !== s.id);
+      if (sameSource.length) reasons.push(`Origem também sugerida para ${sameSource.map((x) => x.target_name).join(", ")}: escolha uma`);
+      if (sameTarget.length) reasons.push(`Destino também sugerido para ${sameTarget.map((x) => x.origin_name).join(", ")}: escolha uma`);
+    }
+    if (s.evidence?.workload_tolerance) reasons.push("Carga horária de origem abaixo da UNIPAR (tolerância)");
+    return { s, reasons, recommended: reasons.length === 0 };
+  });
+}
+
+function ReviewSummary({ suggestions, classified, busy, onDecision }) {
   const count = (d) => suggestions.filter((s) => s.decision === d).length;
   const pending = suggestions.filter((s) => s.decision === "pending");
+  const recommendedPending = classified.filter((c) => c.recommended && c.s.decision === "pending").map((c) => c.s);
   const [working, setWorking] = useState(false);
   const first = suggestions[0];
-  const approveAll = async () => {
-    if (!window.confirm(`Aprovar as ${pending.length} sugestões pendentes?`)) return;
+  const approveRecommended = async () => {
+    if (!window.confirm(`Aprovar ${recommendedPending.length === 1 ? "a sugestão recomendada pendente" : `as ${recommendedPending.length} sugestões recomendadas pendentes`}? As do grupo "Conferir" continuam pendentes.`)) return;
     setWorking(true);
-    try { for (const s of pending) await onDecision(s.id, "approved"); } finally { setWorking(false); }
+    try { for (const s of recommendedPending) await onDecision(s.id, "approved"); } finally { setWorking(false); }
   };
   return <div className="review-summary">
     <div className="review-counts">
@@ -598,12 +634,12 @@ function ReviewSummary({ suggestions, busy, onDecision }) {
     </div>
     <div className="review-summary-side">
       <small>Destino: {first.target_course} · Matriz {first.target_matrix}</small>
-      {pending.length > 1 && <button className="button button-secondary" onClick={approveAll} disabled={busy || working}>{working ? <LoaderCircle className="spin" size={15} /> : <CheckCircle2 size={15} />} Aprovar todas as pendentes</button>}
+      {recommendedPending.length > 0 && <button className="button button-secondary" onClick={approveRecommended} disabled={busy || working}>{working ? <LoaderCircle className="spin" size={15} /> : <CheckCircle2 size={15} />} {recommendedPending.length === 1 ? "Aprovar a recomendada" : `Aprovar as ${recommendedPending.length} recomendadas`}</button>}
     </div>
   </div>;
 }
 
-function SuggestionCard({ s, showTarget, onDecision }) {
+function SuggestionCard({ s, showTarget, reasons = [], onDecision }) {
   const ev = s.evidence && typeof s.evidence === "object" ? s.evidence : {};
   const items = EVIDENCE_FIELDS.map(([k, label]) => [label, String(ev[k] || "").trim()]).filter(([, v]) => v);
   const fallback = typeof s.evidence === "string" ? s.evidence : "";
@@ -618,7 +654,7 @@ function SuggestionCard({ s, showTarget, onDecision }) {
       {conf != null && <span className={"confidence " + (conf >= 85 ? "conf-high" : conf >= 70 ? "conf-mid" : "conf-low")}>{conf}% confiança</span>}
     </div>
     <p>{s.rationale}</p>
-    {ev.workload_tolerance && <div className="tolerance-note">Carga horária de origem um pouco menor que a da UNIPAR (aceita pela tolerância). Confira antes de aprovar.</div>}
+    {reasons.length > 0 && s.decision === "pending" && <ul className="check-reasons">{reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
     {(items.length > 0 || fallback) && <details className="evidence-details">
       <summary><ShieldCheck size={14} /> Ver evidências</summary>
       {items.length ? <dl>{items.map(([label, v]) => <div key={label}><dt>{label}</dt><dd>{v}</dd></div>)}</dl> : <p>{fallback}</p>}
