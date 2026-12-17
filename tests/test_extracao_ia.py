@@ -130,6 +130,24 @@ class ChamadaGeminiTest(unittest.TestCase):
         self.assertEqual(enviados, [{"thinkingLevel": "minimal"}, {"thinkingLevel": "low"}])
         self.assertEqual(itens, [{"nome": "Ética"}])
 
+    @mock.patch.dict("os.environ", {"GEMINI_API_KEY": "teste", "GEMINI_MODEL": "principal"})
+    def test_sobrecarga_repete_e_usa_modelo_reserva(self):
+        ok = {"candidates": [{"content": {"parts": [{"text": json.dumps({"disciplinas": []})}]}}]}
+        e503 = lambda: urllib.error.HTTPError("url", 503, "busy", {}, None)
+        with mock.patch("urllib.request.urlopen", side_effect=[e503(), e503(), e503(), self._resposta(ok)]) as abrir, \
+                mock.patch("time.sleep") as dormir:
+            self.assertEqual(extracao_ia._chamar_gemini("texto"), [])
+        modelos = [c.args[0].full_url.split("/models/")[1].split(":")[0] for c in abrir.call_args_list]
+        self.assertEqual(modelos, ["principal"] * 3 + ["gemini-3.5-flash-lite"])
+        self.assertEqual([c.args[0] for c in dormir.call_args_list], [3, 8])
+
+    @mock.patch.dict("os.environ", {"GEMINI_API_KEY": "teste"})
+    def test_sobrecarga_persistente_explica_o_motivo(self):
+        e503 = lambda *a, **k: (_ for _ in ()).throw(urllib.error.HTTPError("url", 503, "busy", {}, None))
+        with mock.patch("urllib.request.urlopen", side_effect=e503), mock.patch("time.sleep"):
+            with self.assertRaisesRegex(RuntimeError, "HTTP 503.*sobrecarregado"):
+                extracao_ia._chamar_gemini("texto")
+
     @mock.patch.dict("os.environ", {"GEMINI_API_KEY": "teste"})
     def test_json_cortado_vira_erro_com_motivo(self):
         cortado = {"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": '{"disciplinas": [{"nome"'}]}}]}

@@ -6,14 +6,20 @@ A IA só devolve as linhas de disciplinas; a revisão continua com o coordenador
 """
 
 import json
+import logging
 import os
+import time
 import re
 import unicodedata
 import urllib.error
 import urllib.request
 
+_log = logging.getLogger("uvicorn.error")
+
 LIMITE_CARACTERES = 60_000
 TEMPO_LIMITE = 240  # segundos
+MODELO_RESERVA = "gemini-3.5-flash-lite"
+PAUSAS = (3, 8)  # segundos entre novas tentativas quando o Google está sobrecarregado
 SITUACOES = ["Aprovado", "Reprovado", "Dispensado", "Aproveitado", "Cursando", "Trancado", "Cancelado", "A cursar"]
 
 _CPF = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b")
@@ -67,6 +73,63 @@ def ia_disponivel():
     return provedor == "gemini" and bool(os.getenv("GEMINI_API_KEY", "").strip()) and not desligada
 
 
+_TRANSITORIOS = {429, 500, 502, 503, 504}
+
+
+class _ErroTransitorio(RuntimeError):
+    pass
+
+
+def _post(chave, modelo, corpo):
+    """Uma chamada a um modelo, com recuo no nível de raciocínio se ele for recusado."""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent?key={chave}"
+    # Copiar uma tabela não exige raciocínio. Os modelos Gemini 3 pensam bastante por
+    # padrão e passam de 2 minutos; pedimos o nível mínimo e, se o modelo não aceitar
+    # o parâmetro (HTTP 400), tentamos um nível acima e depois sem ele.
+    for nivel in ("minimal", "low", None):
+        config = dict(corpo["generationConfig"])
+        if nivel:
+            config["thinkingConfig"] = {"thinkingLevel": nivel}
+        requisicao = urllib.request.Request(
+            url,
+            data=json.dumps({**corpo, "generationConfig": config}, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(requisicao, timeout=TEMPO_LIMITE) as resposta:
+                return json.loads(resposta.read().decode("utf-8"))
+        except urllib.error.HTTPError as erro:
+            if erro.code == 400 and nivel:
+                continue
+            # Não repita a URL: ela contém a chave.
+            if erro.code in _TRANSITORIOS:
+                raise _ErroTransitorio(f"Gemini retornou HTTP {erro.code}") from None
+            raise RuntimeError(f"Gemini retornou HTTP {erro.code}") from None
+        except (urllib.error.URLError, TimeoutError) as erro:
+            raise RuntimeError("Gemini não respondeu a tempo") from erro
+    raise RuntimeError("Gemini recusou a requisição (HTTP 400)")
+
+
+def _enviar_com_tentativas(chave, modelo, corpo):
+    """Repete quando o Google está sobrecarregado (429/5xx) e recorre a um modelo de reserva."""
+    reserva = os.getenv("GEMINI_FALLBACK_MODEL", MODELO_RESERVA).strip()
+    planos = [(modelo, PAUSAS)]
+    if reserva and reserva != modelo:
+        planos.append((reserva, PAUSAS[:1]))
+    ultimo = None
+    for nome, pausas in planos:
+        for pausa in (0, *pausas):
+            if pausa:
+                time.sleep(pausa)
+            try:
+                return _post(chave, nome, corpo)
+            except _ErroTransitorio as erro:
+                ultimo = erro
+                _log.warning("Gemini %s indisponível (%s); tentando de novo", nome, erro)
+    raise RuntimeError(f"{ultimo}; serviço sobrecarregado, tente de novo em alguns minutos")
+
+
 def _chamar_gemini(texto):
     chave = os.getenv("GEMINI_API_KEY", "").strip()
     modelo = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
@@ -110,32 +173,7 @@ def _chamar_gemini(texto):
             "maxOutputTokens": 65536,
         },
     }
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent?key={chave}"
-    # Copiar uma tabela não exige raciocínio. Os modelos Gemini 3 pensam bastante por
-    # padrão e passam de 2 minutos; pedimos o nível mínimo e, se o modelo não aceitar
-    # o parâmetro (HTTP 400), tentamos um nível acima e depois sem ele.
-    resultado = None
-    for nivel in ("minimal", "low", None):
-        config = dict(corpo["generationConfig"])
-        if nivel:
-            config["thinkingConfig"] = {"thinkingLevel": nivel}
-        requisicao = urllib.request.Request(
-            url,
-            data=json.dumps({**corpo, "generationConfig": config}, ensure_ascii=False).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(requisicao, timeout=TEMPO_LIMITE) as resposta:
-                resultado = json.loads(resposta.read().decode("utf-8"))
-            break
-        except urllib.error.HTTPError as erro:
-            if erro.code == 400 and nivel:
-                continue
-            # Não repita a URL: ela contém a chave.
-            raise RuntimeError(f"Gemini retornou HTTP {erro.code}") from None
-        except (urllib.error.URLError, TimeoutError) as erro:
-            raise RuntimeError("Gemini não respondeu a tempo") from erro
+    resultado = _enviar_com_tentativas(chave, modelo, corpo)
     candidato = (resultado.get("candidates") or [{}])[0]
     motivo_fim = candidato.get("finishReason")
     partes = candidato.get("content", {}).get("parts", [])
