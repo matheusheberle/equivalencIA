@@ -166,3 +166,5 @@ app.py                      Interface Streamlit anterior
 ## Segurança e privacidade
 
 Use somente dados de teste ao desenvolver. Os pareceres enviados são documentos identificáveis e devem permanecer fora do Git. O acesso usa cookie `HttpOnly`, assinatura HMAC e senha com PBKDF2; cada coordenador é associado a uma unidade e as rotas de análise verificam a unidade proprietária. Configure segredos fortes e HTTPS antes de disponibilizar em ambiente real; CORS não substitui controle de acesso.
+
+No Supabase, todas as tabelas do schema `public` devem ficar com Row Level Security ligado e sem políticas, para que a API pública (chave `anon`) não leia nem altere nada; o app conecta como `postgres` e não é afetado. Depois de qualquer migração que crie tabela, rode `sql/migrations/026_rls_todas_tabelas.sql`.
